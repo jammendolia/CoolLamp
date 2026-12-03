@@ -92,6 +92,7 @@ struct Server{
  HTTPMethod method(){return HTTP_GET;}const char* argView(const char* key){return fields[key].c_str();}
  bool fieldsAllowed(const char* const* names,size_t count){return decoded?formDecoder.fieldsAllowed(names,count):!fields.count("unexpected");}
  void send(int c,const char*,const String& text){code=c;response=text;}
+ void send_P(int c,const char* type,const char* text){send(c,type,text);}
  Upload& upload(){return part;}void acceptUpload(bool value){accepted=value;}
 }lampServer;
 struct{char adminPassword[64]="development";}lampSettings;
