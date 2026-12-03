@@ -516,6 +516,7 @@ inline char* dtostrf(double v,signed int w,unsigned int p,char* s){std::sprintf(
         results = [row for row in rows if 'name' in row]
         self.assertEqual([r['name'] for r in results], ['update','policy','audio','sync','stateSync','fullState','fullDiagnostics','catalog38','catalog47','fourMemberState','fourMemberDiagnostics','lowMemoryCatalog47','cool2Profile47State','cool2Profile47Diagnostics','cool2Profile38State','cool2Profile38Diagnostics','connected47StateHttp','connected47StateBle','compactUpdate','currentViewHttp','currentViewBle'])
         compact=next(row for row in results if row['name']=='compactUpdate');self.assertLess(compact['bytes'],2048);self.assertEqual(compact['value']['deviceId'],'aabbccddeeff');self.assertIs(compact['value']['publisherDonation'],True)
+        self.assertTrue({'httpStage','httpCode','httpHost','tlsError','tlsFlags','transportError'}<=compact['value'].keys())
         self.assertEqual(compact['value']['automaticService'],dict(version=1,state=6,reason=24,retryInMs=21600000,donorWaitMs=30000,internetAttempts=65535,donorOffers=65535,attention=False,phoneFallback=False,newerSeen=False))
         for result in results:
             nested=result['value'].get('firmware') if isinstance(result['value'],dict) else None

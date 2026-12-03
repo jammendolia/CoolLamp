@@ -19,7 +19,6 @@
 #include <nvs.h>
 #include "UpdateHttp.h"
 #include "LampUpdateControlPolicy.h"
-#include "LampHttpJson.h"
 #include <esp_ota_ops.h>
 #include <esp_app_format.h>
 #include <esp_app_desc.h>
@@ -708,10 +707,8 @@ void appendLampUpdateJson(LampJsonSink& out,const LampUpdateJsonSnapshot& snapsh
 }
 String lampUpdateJson(bool updateJobContractV2) {
   const auto snapshot=captureLampUpdateJson(true);
-  String out=lampJsonReply([&](LampJsonSink& reply){appendLampUpdateJson(reply,snapshot,true,updateJobContractV2);});
-  const char* const httpKeys[]={"httpStage","httpCode","httpHost","tlsError","tlsFlags","transportError"};
-  if(!LampHttpJson::requiredKeys(out.c_str(),out.length(),httpKeys,sizeof(httpKeys)/sizeof(httpKeys[0])))return String();
-  return out;
+  return lampJsonReply([&](LampJsonSink& reply){appendLampUpdateJson(reply,snapshot,true,updateJobContractV2);},
+    LampControlResourcePolicy::UpdateJobReplyBytes);
 }
 String lampUpdateJson(){return lampUpdateJson(false);}
 

@@ -287,6 +287,12 @@ struct Fixture {
     server.on("/null-page",HTTP_GET,[this](){if(!auth())return;++reads;server.send_P(200,"text/html",nullptr,1);});
     server.on("/api/firmware/upload/prepare",HTTP_POST,[this](){if(!auth(true))return;++mutations;server.send(200,"application/json","{\"prepared\":true}");});
     server.on("/api/firmware/upload/status",HTTP_GET,[this](){if(!auth())return;++reads;server.send(200,"application/json","{\"uploadContractVersion\":1}");});
+    server.on("/api/firmware/job",HTTP_ANY,[this](){
+      const bool mutation=server.method()==HTTP_POST;
+      if(!auth(mutation))return;
+      if(mutation){++mutations;server.send(202,"application/json","{\"jobAccepted\":true}");}
+      else{++reads;server.send(200,"application/json","{\"jobAccepted\":false}");}
+    });
     server.on("/bulk-page",HTTP_GET,[this](){if(!auth())return;++reads;server.send_P(200,"text/html; charset=utf-8",bulkPage);});
     server.on("/setup-page",HTTP_GET,[this](){if(!auth())return;++reads;server.send_P(200,"text/html; charset=utf-8",LAMP_PAGE);});
     server.on("/mut-json",HTTP_POST,[this](){
@@ -542,6 +548,28 @@ int main(int argc,char** argv){
     assert(!LampControlResourcePolicy::readHttpPath("/api/firmware/upload/prepare",true));
     assert(!LampControlResourcePolicy::preparationHttpPath("/api/firmware/upload/prepare",false));
     assert(!LampControlResourcePolicy::preparationReady(16316,7668,1025));
+  }else if(scenario=="firmware-job-admission-budget"){
+    Fixture f;
+    // CoolLamp 2 stalled both verbs behind the full-state reply floor at
+    // this heap profile. Admission must cover a job reply and NVS workspace.
+    using namespace LampControlResourcePolicy;
+    constexpr uint32_t observedFreeHeap=24316,observedLargestBlock=11764;
+    constexpr const char* jobPath="/api/firmware/job";
+    static_assert(UpdateJobReplyBytes==3072&&observedFreeHeap<MinFreeHeapBytes);
+    const std::string form="jobId="+std::string(32,'a')+"&version=1.15.14&sha256="+std::string(64,'b');
+    const uint32_t jobPostFloor=ReadDispatchHeapBytes+roundedReplyBytes(UpdateJobReplyBytes)+
+      UpdateJobPersistenceBytes+roundedReplyBytes(form.size())+24*32;
+    fakeFreeHeap=observedFreeHeap;fakeLargestFreeBlock=observedLargestBlock;
+    int fd=connect(f.listener,get(std::string(jobPath)+"?jobId="+std::string(32,'a')+"&updateJobContract=2"));
+    f.finish(fd,40);contains(fd,"200 OK");contains(fd,"\"jobAccepted\":false");assert(f.reads==1&&!f.mutations);
+    fakeFreeHeap=jobPostFloor-1;
+    fd=connect(f.listener,post(jobPath,form));f.finish(fd,40);contains(fd,"503 Service Unavailable");
+    contains(fd,"This request was not executed.");assert(!f.mutations);
+    fakeFreeHeap=observedFreeHeap;fakeLargestFreeBlock=roundedReplyBytes(UpdateJobReplyBytes)-1;
+    fd=connect(f.listener,post(jobPath,form));f.finish(fd,40);contains(fd,"503 Service Unavailable");assert(!f.mutations);
+    fakeLargestFreeBlock=observedLargestBlock;
+    fd=connect(f.listener,post(jobPath,form));f.finish(fd,40);contains(fd,"202 Accepted");contains(fd,"\"jobAccepted\":true");
+    assert(f.mutations==1&&f.server.metrics().dispatches==2&&!f.server.metrics().deadlines);
   }else if(scenario=="policy-header-ack-3.6"||scenario=="policy-header-ack-rollover"){
     Fixture f;if(scenario=="policy-header-ack-rollover")clockUs=uint64_t(UINT32_MAX-1500)*1000;
     const uint32_t began=millis();const int fd=connect(f.listener,get("/max-json"));auto& peer=sockets[fd];peer.ackDelayMs=3600;

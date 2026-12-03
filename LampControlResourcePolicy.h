@@ -66,13 +66,14 @@ inline bool readEndpoint(uint8_t id,bool mutation){
   if(mutation)return id==SchemaPage||id==Receipt||id==GroupPage;
   return id==State||id==Sync||id==Audio||id==Firmware||id==Effects||id==Descriptor||id==Revision||id==MeshStatus;
 }
+inline bool updateJobHttpPath(const char* path){return path&&!strcmp(path,"/api/firmware/job");}
 inline bool readHttpPath(const char* path,bool post){
   if(!path)return false;
   if(post)return !strcmp(path,"/api/effects/schema")||!strcmp(path,"/api/receipt")||!strcmp(path,"/api/sync/page");
   return !strcmp(path,"/api/state")||!strcmp(path,"/api/state/current")||!strcmp(path,"/api/firmware")||!strcmp(path,"/api/effects")||
     !strcmp(path,"/api/audio")||
     !strcmp(path,"/api/descriptor")||!strcmp(path,"/api/revision")||!strcmp(path,"/api/diagnostics")||
-    !strcmp(path,"/api/firmware/upload/status")||!strcmp(path,"/api/mesh/status");
+    !strcmp(path,"/api/firmware/upload/status")||!strcmp(path,"/api/mesh/status")||updateJobHttpPath(path);
 }
 inline bool replyReady(size_t freeHeap,size_t largestBlock){
   return freeHeap>=MinFreeHeapBytes&&largestBlock>=MinLargestBlockBytes;
@@ -83,20 +84,26 @@ inline bool replyReady(size_t freeHeap,size_t largestBlock){
 // the legacy full-state reply budget.
 constexpr size_t CompactMutationReplyBytes=512;
 constexpr size_t CompactGroupPersistenceBytes=2048;
+// Update job receipts share the counted firmware-status envelope. The POST
+// also saves one bounded NVS record before it can acknowledge the job.
+constexpr size_t UpdateJobReplyBytes=3072,UpdateJobPersistenceBytes=CompactGroupPersistenceBytes;
 inline bool compactMutationEndpoint(uint8_t id,bool mutation){
   return mutation&&(id==LampControlEndpoint::StatePatch||id==LampControlEndpoint::Scene||id==LampControlEndpoint::Power);
 }
-inline bool compactMutationHttpPath(const char* path,bool post){
-  return post&&path&&(!strcmp(path,"/api/state/patch")||!strcmp(path,"/api/sync/scene")||!strcmp(path,"/api/power"));
+inline size_t compactMutationHttpReplyBytes(const char* path,bool post){
+  if(!post||!path)return 0;
+  if(updateJobHttpPath(path))return UpdateJobReplyBytes;
+  return !strcmp(path,"/api/state/patch")||!strcmp(path,"/api/sync/scene")||!strcmp(path,"/api/power")?CompactMutationReplyBytes:0;
 }
+inline bool compactMutationHttpPath(const char* path,bool post){return compactMutationHttpReplyBytes(path,post)!=0;}
 inline size_t compactMutationPersistenceBytes(uint8_t id){
   return id==LampControlEndpoint::StatePatch?0:CompactGroupPersistenceBytes;
 }
 inline size_t compactMutationPersistenceBytes(const char* path){
   return path&&strcmp(path,"/api/state/patch")?CompactGroupPersistenceBytes:0;
 }
-inline bool compactMutationReady(size_t freeHeap,size_t largestBlock,size_t formBytes,bool copyForm=false,size_t persistenceBytes=0){
-  const size_t allocation=roundedReplyBytes(CompactMutationReplyBytes);
+inline bool compactMutationReady(size_t freeHeap,size_t largestBlock,size_t formBytes,bool copyForm=false,size_t persistenceBytes=0,size_t replyBytes=CompactMutationReplyBytes){
+  const size_t allocation=roundedReplyBytes(replyBytes);
   const size_t reserved=allocation+persistenceBytes;
   const size_t contiguous=persistenceBytes>allocation?persistenceBytes:allocation;
   return largestBlock>=contiguous&&freeHeap>=reserved&&
@@ -106,7 +113,8 @@ inline bool compactMutationEndpointReady(uint8_t id,size_t freeHeap,size_t large
   return compactMutationEndpoint(id,true)&&compactMutationReady(freeHeap,largestBlock,formBytes,copyForm,compactMutationPersistenceBytes(id));
 }
 inline bool compactMutationHttpReady(const char* path,size_t freeHeap,size_t largestBlock,size_t formBytes){
-  return compactMutationHttpPath(path,true)&&compactMutationReady(freeHeap,largestBlock,formBytes,false,compactMutationPersistenceBytes(path));
+  const size_t replyBytes=compactMutationHttpReplyBytes(path,true);
+  return replyBytes&&compactMutationReady(freeHeap,largestBlock,formBytes,false,compactMutationPersistenceBytes(path),replyBytes);
 }
 }
 #endif

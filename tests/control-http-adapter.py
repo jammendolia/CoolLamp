@@ -264,6 +264,18 @@ void initial(){
 }
 int main(int argc,char** argv){
  initial();
+ uint32_t parsedSize=0;
+ for(const char* size:{"999999","1000000","2031616"}){
+  lampServer.arguments={{"size",size}};
+  assert(readNumber("size",288,2031616,parsedSize)&&parsedSize==strtoul(size,nullptr,10));
+ }
+ for(const char* size:{"2031617","10000000","20316x6","287"}){
+  lampServer.arguments={{"size",size}};
+  assert(!readNumber("size",288,2031616,parsedSize));
+ }
+ lampServer.arguments={{"brightness","0000255"}};
+ assert(!readNumber("brightness",1,255,parsedSize));
+ lampServer.arguments.clear();
  lampMidpoint=102;
  lampServer.on("/api/state",HTTP_GET,sendLampState);
  lampServer.on("/api/config",HTTP_POST,saveLampConfiguration);

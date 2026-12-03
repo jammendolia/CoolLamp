@@ -231,7 +231,7 @@ void startLampScan()
 bool readNumber(const char* name, uint32_t low, uint32_t high, uint32_t& result)
 {
   const String value = lampServer.arg(name);
-  if (value.isEmpty() || value.length() > 6) return false;
+  if (value.isEmpty() || value.length() > (high > 999999 ? 7 : 6)) return false;
   result = 0;
   for (size_t i = 0; i < value.length(); i++) {
     if (value[i] < '0' || value[i] > '9') return false;
@@ -725,7 +725,7 @@ __attribute__((noinline,optimize("Oz"))) void serveLampUpdateJob()
     else if(!*requested)status=400;
     else status=snapshot.state==LampUpdateJob::None||strcmp(snapshot.jobId,requested)?404:200;
   }
-  if(status==400||status==404)lampServer.send(status,"text/plain","Update job unavailable.");
+  if(status==400||status==404)lampServer.send_P(status,"text/plain","Update job unavailable.");
   else lampServer.send(status,"application/json",lampUpdateJson(contractV2));
 }
 

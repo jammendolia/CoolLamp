@@ -100,11 +100,10 @@ void LampHttpServer::queueError(unsigned index,int code,const char* message){
 }
 void LampHttpServer::retain(int code,const char* type,String&& body){
   if(current_<0)return;auto& c=clients_[current_];
-  const auto* request=currentRequest();
-  if(code>=200&&code<300&&type&&!strncmp(type,"application/json",16)&&body.isEmpty()&&request&&
-     LampControlResourcePolicy::readHttpPath(request->path,request->method==LampHttpParser::Method::Post)){
+  if(c.readResponse&&code>=200&&code<300&&type&&!strncmp(type,"application/json",16)&&body.isEmpty()){
     increment(metrics_.responseFailures);queueError(unsigned(current_),503,"Read resources unavailable. Nothing changed.");return;
   }
+  const auto* request=currentRequest();
   const size_t limit=request&&!strcmp(request->path,"/api/household/control")?HouseholdResponseBytes:MaxResponseBytes;
   if(body.length()>limit||queuedBodyBytes()-c.body.length()+body.length()>TotalResponseBytes||(code>=200&&code<300&&type&&!strncmp(type,"application/json",16)&&!LampHttpJson::complete(body.c_str(),body.length()))){increment(metrics_.responseFailures);queueError(unsigned(current_),507,"Response unavailable; reconcile any submitted mutation.");return;}
   erase(c.body);c.body=std::move(body);c.staticBody=nullptr;c.staticPage=false;
@@ -280,26 +279,24 @@ void LampHttpServer::serviceTransport(){
       // Wait before executing any mutation until its ordinary reply has a
       // viable allocation budget. 6160 includes pinned WString's rounding for
       // the common 6144-byte reserve. Waiting does not renew request lifetime.
-      const bool boundedRead=dispatchContext_==int(index)&&LampControlResourcePolicy::readHttpPath(dispatchRequest_.path,dispatchRequest_.method==LampHttpParser::Method::Post);
-      const bool boundedPreparation=dispatchContext_==int(index)&&LampControlResourcePolicy::preparationHttpPath(dispatchRequest_.path,dispatchRequest_.method==LampHttpParser::Method::Post);
-      const bool mappedPage=dispatchContext_==int(index)&&LampControlResourcePolicy::mappedPageHttpPath(dispatchRequest_.path,dispatchRequest_.method==LampHttpParser::Method::Post);
-      if(mappedPage){
-        if(!LampControlResourcePolicy::mappedPageReady(ESP.getFreeHeap(),ESP.getMaxAllocHeap(),dispatchForm_.length())){
-          clearDispatchRequest();queueError(index,503,"Page resources unavailable. Nothing changed.");callback=true;continue;
-        }
+      const char* path=dispatchContext_==int(index)?dispatchRequest_.path:nullptr;
+      const bool post=dispatchRequest_.method==LampHttpParser::Method::Post;
+      const bool boundedRead=LampControlResourcePolicy::readHttpPath(path,post);
+      const size_t compactReplyBytes=LampControlResourcePolicy::compactMutationHttpReplyBytes(path,post);
+      const size_t freeHeap=ESP.getFreeHeap(),largest=ESP.getMaxAllocHeap(),formBytes=dispatchForm_.length();
+      const char* denied=nullptr;
+      if(LampControlResourcePolicy::mappedPageHttpPath(path,post)){
+        if(!LampControlResourcePolicy::mappedPageReady(freeHeap,largest,formBytes))denied="Page resources unavailable. Nothing changed.";
       }else if(boundedRead){
-        if(!LampControlResourcePolicy::readReady(ESP.getFreeHeap(),ESP.getMaxAllocHeap(),dispatchForm_.length())){
-          clearDispatchRequest();queueError(index,503,"Read resources unavailable. Nothing changed.");callback=true;continue;
-        }
-      }else if(boundedPreparation){
-        if(!LampControlResourcePolicy::preparationReady(ESP.getFreeHeap(),ESP.getMaxAllocHeap(),dispatchForm_.length())){
-          clearDispatchRequest();queueError(index,503,"Upload preparation memory unavailable. Nothing started.");callback=true;continue;
-        }
-      }else if(dispatchContext_==int(index)&&LampControlResourcePolicy::compactMutationHttpPath(dispatchRequest_.path,dispatchRequest_.method==LampHttpParser::Method::Post)){
-        if(!LampControlResourcePolicy::compactMutationHttpReady(dispatchRequest_.path,ESP.getFreeHeap(),ESP.getMaxAllocHeap(),dispatchForm_.length())){
-          clearDispatchRequest();queueError(index,503,"Control resources unavailable. This request was not executed.");callback=true;continue;
-        }
-      }else if(!LampControlResourcePolicy::replyReady(ESP.getFreeHeap(),ESP.getMaxAllocHeap()))continue;
+        if(!LampControlResourcePolicy::readReady(freeHeap,largest,formBytes))denied="Read resources unavailable. Nothing changed.";
+      }else if(LampControlResourcePolicy::preparationHttpPath(path,post)){
+        if(!LampControlResourcePolicy::preparationReady(freeHeap,largest,formBytes))denied="Upload preparation memory unavailable. Nothing started.";
+      }else if(compactReplyBytes){
+        if(!LampControlResourcePolicy::compactMutationReady(freeHeap,largest,formBytes,false,
+          LampControlResourcePolicy::compactMutationPersistenceBytes(path),compactReplyBytes))
+          denied="Control resources unavailable. This request was not executed.";
+      }else if(!LampControlResourcePolicy::replyReady(freeHeap,largest))continue;
+      if(denied){clearDispatchRequest();queueError(index,503,denied);callback=true;continue;}
       c.readResponse=boundedRead;dispatch(index);callback=true;continue;
     }
     if(c.state==ClientState::Receive||c.state==ClientState::Upload){
