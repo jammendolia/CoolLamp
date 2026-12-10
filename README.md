@@ -1,5 +1,13 @@
 # Cool Lamp
 
+## Get the CoolLamp app
+
+**[Download CoolLamp for iPhone on the App Store](https://apps.apple.com/app/id6812785935)**
+
+The app is currently available for iOS. The Android app is not yet on Google Play.
+
+A redesigned CoolLamp app is coming soon, with simpler setup, easier controls, and more ways to use your lights.
+
 ESP32-C3 / WS2812B lamp with 38 effects, rotary controls, saved settings, Wi-Fi setup, and browser OTA updates.
 
 ## Physical layout
