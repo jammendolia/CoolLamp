@@ -2,7 +2,7 @@
 
 ## Get the CoolLamp app
 
-**[Download CoolLamp for iPhone and iPad on the App Store](https://apps.apple.com/app/id6812785935)**
+[![Download CoolLamp on the App Store](https://developer.apple.com/assets/elements/badges/download-on-the-app-store.svg)](https://apps.apple.com/app/id6812785935)
 
 The app is currently available for iOS. The Android app is not yet on Google Play.
 
