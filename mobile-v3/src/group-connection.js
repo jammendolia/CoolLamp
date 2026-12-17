@@ -1,0 +1,504 @@
+import { effectAvailable, selectableCatalog } from '../../mobile/src/catalog.js';
+import { LampExperienceSession } from '../../mobile/src/experience-contracts.js';
+import { availableGroupScenes, groupSceneSettings } from '../../mobile/src/group-scenes.js';
+import { lampAddress } from '../../mobile/src/lamps.js';
+import { WifiTransport } from '../../mobile/src/wifi.js';
+
+export const defaultPassword = 'coollamp';
+// The native Bonjour browse normally finishes after eight seconds.
+const followerDiscoveryTimeoutMs = 9000;
+
+const isId = value => typeof value === 'string' && /^[\da-f]{12}$/.test(value);
+const isIncarnation = value => typeof value === 'string' && /^[\da-f]{32}$/.test(value) && !/^0+$/.test(value);
+const isBrightness = value => Number.isInteger(value) && value >= 1 && value <= 255;
+const json = value => typeof value === 'string' ? JSON.parse(value) : value;
+
+function sceneSettings(sync) {
+  try {
+    // Explicit fields prevent the catalog helper's UI defaults from passing as readback.
+    const value = groupSceneSettings(null, { scene: sync.scene, speed: sync.sceneSpeed, intensity: sync.sceneIntensity,
+      primary: sync.scenePrimary, secondary: sync.sceneSecondary });
+    return Object.freeze({ ...value, primary: Object.freeze([...value.primary]), secondary: Object.freeze([...value.secondary]) });
+  } catch {
+    return null;
+  }
+}
+
+function sameScene(expected, observed) {
+  return !!expected && !!observed && expected.scene === observed.scene && expected.speed === observed.speed &&
+    expected.intensity === observed.intensity && expected.primary.every((channel, index) => channel === observed.primary[index]) &&
+    expected.secondary.every((channel, index) => channel === observed.secondary[index]);
+}
+
+function sameGroup(expected, observed) {
+  return expected.incarnation === observed.incarnation && expected.groupVersion === observed.groupVersion &&
+    expected.members.length === observed.members.length && expected.members.every((member, index) => member.id === observed.members[index].id);
+}
+
+// Bonjour only produces an address hint. The caller verifies the lamp's identity and membership.
+export async function resolveFollowerAddress(discover, signal, { id, lastAddress }) {
+  signal?.throwIfAborted();
+  if (!isId(id)) throw new Error('Select a verified follower.');
+  const fallback = lastAddress ? lampAddress(lastAddress) : null;
+  if (typeof discover !== 'function') return fallback;
+  let timer;
+  let cancel;
+  try {
+    const limit = new Promise((resolve, reject) => {
+      timer = setTimeout(resolve, followerDiscoveryTimeoutMs);
+      cancel = () => reject(signal.reason);
+      signal?.addEventListener('abort', cancel, { once: true });
+    });
+    const result = await Promise.race([Promise.resolve().then(() => {
+      signal?.throwIfAborted();
+      return discover();
+    }), limit]);
+    signal?.throwIfAborted();
+    const addresses = new Set();
+    for (const lamp of Array.isArray(result?.lamps) ? result.lamps : []) {
+      if (lamp?.id !== id || typeof lamp.address !== 'string') continue;
+      try { addresses.add(lampAddress(lamp.address)); } catch { /* Skip malformed or non-LAN addresses. */ }
+    }
+    return addresses.size === 1 ? addresses.values().next().value : fallback;
+  } catch {
+    signal?.throwIfAborted();
+    return fallback;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener('abort', cancel);
+  }
+}
+
+function readSnapshot(lamp, raw, { id: target, name: label, memberName }) {
+  const sync = raw?.sync;
+  if (lamp.identity !== target || raw?.deviceId !== target || ![2, 3].includes(sync?.version) ||
+      sync.role !== 1 || sync.leader !== target || !isIncarnation(sync.incarnation)) {
+    throw new Error(`Could not confirm that ${label} is leading this group.`);
+  }
+  if (!Array.isArray(sync.order) || !sync.order.length || sync.order.length > 32 ||
+      !sync.order.some(member => member?.id === target) || sync.order.some(member => !isId(member?.id) || typeof member.online !== 'boolean') ||
+      new Set(sync.order.map(member => member.id)).size !== sync.order.length ||
+      !Number.isInteger(raw.mode) || !isBrightness(raw.brightness) || typeof raw.power !== 'boolean' ||
+      !Number.isInteger(sync.scene) || sync.scene < 0) {
+    throw new Error(`${label} returned incomplete group settings.`);
+  }
+  const catalog = selectableCatalog(lamp.catalog).map(({ id, name }) => Object.freeze({ id, name }));
+  const settings = sceneSettings(sync);
+  const microphone = (raw.audio ?? lamp.raw?.audio)?.installed === true;
+  const sceneCatalog = availableGroupScenes(sync).map(scene => {
+    const unavailableReason = !settings ? 'The group’s scene settings could not be verified.' :
+      scene.audio && !scene.optionalAudio && !microphone ? `This scene needs a microphone in ${label}.` : '';
+    return Object.freeze({ ...scene, available: !unavailableReason, ...(unavailableReason && { unavailableReason }) });
+  });
+  const members = sync.order.map(({ id, name, online }) => Object.freeze({
+    id, name: memberName(id) || (typeof name === 'string' ? name.slice(0, 96) : id), online
+  }));
+  return Object.freeze({
+    effect: raw.mode,
+    power: raw.power,
+    brightness: raw.brightness,
+    catalog: Object.freeze(catalog),
+    scene: sync.scene,
+    sceneCatalog: Object.freeze(sceneCatalog),
+    sceneSettings: settings,
+    mirror: sync.scene === 0,
+    members: Object.freeze(members),
+    groupVersion: sync.version,
+    incarnation: sync.incarnation,
+    busy: sync.membershipLocked === true || raw.calibration?.active === true || [1, 3, 4].includes(raw.firmware?.phase)
+  });
+}
+
+async function readDiagnostics(lamp, target) {
+  const diagnostics = json(await lamp.request('/api/diagnostics'));
+  return readSnapshot(lamp, { ...diagnostics?.render, deviceId: diagnostics?.deviceId,
+    sync: diagnostics?.sync, audio: diagnostics?.audio, firmware: diagnostics?.firmware }, target);
+}
+
+function changedGroup() {
+  return new Error('The group changed. Check status before trying again.');
+}
+
+function changedSession(label) {
+  return Object.assign(new Error(`${label}’s connection changed. Check status before trying again.`), { staleSession: true });
+}
+
+function readError(error, label) {
+  if (error.confirmed && error.status === 503) return new Error(`${label} is busy. Try again in a moment.`);
+  return error;
+}
+
+function candidateStatus(raw, candidate, target) {
+  const sync = raw?.sync;
+  if (raw?.deviceId !== candidate.id || ![1, 2, 3].includes(sync?.version)) return 'waiting';
+  if (sync.role === 0 && sync.leader === '') return 'departed';
+  if (sync.role === 1 && sync.leader === candidate.id) return 'departed';
+  if (sync.role !== 2 || !isId(sync.leader) || sync.leader === candidate.id) return 'waiting';
+  return sync.leader === target ? 'still-member' : 'departed';
+}
+
+async function readCandidate(http, candidate, target) {
+  const address = lampAddress(candidate.address);
+  const deadline = performance.now() + 4500;
+  const options = {
+    method: 'GET',
+    headers: { Authorization: 'Basic ' + btoa('lamp:' + defaultPassword) },
+    connectTimeout: 2200,
+    readTimeout: 3000,
+    responseType: 'text',
+    disableRedirects: true
+  };
+  let timeout;
+  try {
+    const read = async () => {
+      let reply = await http.request({ ...options, url: address + '/api/state/current' });
+      if (reply?.status === 404) {
+        const remaining = Math.floor(deadline - performance.now());
+        if (remaining <= 0) return 'waiting';
+        reply = await http.request({ ...options, url: address + '/api/state',
+          connectTimeout: Math.min(options.connectTimeout, remaining), readTimeout: Math.min(options.readTimeout, remaining) });
+      }
+      if (reply?.status !== 200) return 'waiting';
+      const raw = typeof reply.data === 'string' ? JSON.parse(reply.data) : reply.data;
+      return candidateStatus(raw, candidate, target);
+    };
+    return await Promise.race([read(), new Promise(resolve => { timeout = setTimeout(() => resolve('waiting'), 4500); })]);
+  } catch {
+    return 'waiting';
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+export class GroupConnection {
+  #http;
+  #target;
+  #address;
+  #removals;
+  #lamp = null;
+  #experience = null;
+  #snapshot = null;
+  #working = false;
+  #needsCheck = false;
+  #beforeWrite = null;
+
+  constructor(http, { id, name = 'CoolLamp', address = '', memberName = () => null, removals = [] } = {}) {
+    if (!isId(id) || typeof memberName !== 'function') throw new Error('Select a verified group.');
+    this.#http = http;
+    this.#target = Object.freeze({ id, name, memberName });
+    this.#address = address;
+    this.#removals = removals;
+  }
+
+  get id() { return this.#target.id; }
+
+  get name() { return this.#target.name; }
+
+  get snapshot() { return this.#snapshot; }
+  get needsCheck() { return this.#needsCheck; }
+
+  async #run(work) {
+    if (this.#working) throw new Error('Wait for the current group request to finish.');
+    this.#working = true;
+    try {
+      return await work();
+    } finally {
+      this.#working = false;
+    }
+  }
+
+  #connected() {
+    if (!this.#lamp) throw new Error(`Connect to ${this.name} first.`);
+    return this.#lamp;
+  }
+
+  async #liveGroup(lamp, signal) {
+    signal?.throwIfAborted();
+    const revision = await this.#experience.fresh();
+    signal?.throwIfAborted();
+    if (revision.bootSession !== this.#experience.descriptor.state.bootSession) throw changedSession(this.name);
+    if (revision.syncRole !== 1) throw new Error(`Could not confirm that ${this.name} is leading this group.`);
+    let sync;
+    try {
+      // Firmware uses POST to authenticate this read-only group page. It changes no group settings.
+      sync = json(await lamp.request('/api/sync/page', { cursor: 0 }));
+    } catch (error) {
+      if (error.confirmed && error.status === 403) throw changedSession(this.name);
+      throw error;
+    }
+    signal?.throwIfAborted();
+    return { revision, snapshot: readSnapshot(lamp, { ...revision, deviceId: revision.target, sync }, this.#target) };
+  }
+
+  async connect(address = this.#address, password = defaultPassword) {
+    return this.#run(async () => {
+      const localAddress = lampAddress(address.trim());
+      await this.#lamp?.disconnect();
+      this.#lamp = null;
+      this.#experience = null;
+      const lamp = new WifiTransport(this.#http);
+      try {
+        await lamp.connect(localAddress, password, this.id, { currentStateRead: true, timeoutMs: 10000 });
+        clearTimeout(lamp.timer);
+        const snapshot = readSnapshot(lamp, lamp.raw, this.#target);
+        const experience = new LampExperienceSession({ request: (path, data) =>
+          lamp.request(path, data, undefined, path === '/api/state/patch' ? this.#beforeWrite : null)
+        }, this.id);
+        const descriptor = await experience.negotiate();
+        if (!descriptor.capabilities.control.includes('command-receipts-v1') ||
+            !descriptor.capabilities.control.includes('partial-state-v1')) {
+          throw new Error(`${this.name} needs an update to confirm group changes.`);
+        }
+        this.#snapshot = snapshot;
+        this.#lamp = lamp;
+        this.#experience = experience;
+        this.#needsCheck = false;
+        return this.#snapshot;
+      } catch (error) {
+        await lamp.disconnect();
+        throw error;
+      }
+    });
+  }
+
+  async refresh() {
+    return this.#run(async () => {
+      const lamp = this.#connected();
+      let current;
+      try {
+        current = await this.#liveGroup(lamp);
+      } catch (error) {
+        if (!error.staleSession) throw readError(error, this.name);
+        this.#needsCheck = true;
+        await lamp.refresh(this.id);
+        await this.#experience.negotiate();
+        current = await this.#liveGroup(lamp);
+      }
+      if (this.#experience.pending) {
+        await this.#experience.retireUncertainAfterSnapshot();
+        current = await this.#liveGroup(lamp);
+      }
+      this.#snapshot = current.snapshot;
+      this.#needsCheck = false;
+      return this.#snapshot;
+    });
+  }
+
+  async changeEffect(id) {
+    if (!Number.isInteger(id)) throw new Error(`Choose an effect from ${this.name}.`);
+    return this.#change('mode', id);
+  }
+
+  async setPower(on) {
+    if (typeof on !== 'boolean') throw new Error('Choose On or Off.');
+    return this.#change('power', on);
+  }
+
+  async setBrightness(level, { signal } = {}) {
+    if (!isBrightness(level)) throw new Error('Choose a brightness level between 1 and 255.');
+    return this.#change('brightness', level, signal);
+  }
+
+  async setScene(id, { signal } = {}) {
+    if (!Number.isInteger(id) || id < 0) throw new Error('Choose a group scene.');
+    return this.#run(async () => {
+      const lamp = this.#connected();
+      const opened = this.#snapshot;
+      const before = await this.#preflight(lamp, signal);
+      if (!sameGroup(opened, before.snapshot)) {
+        this.#needsCheck = true;
+        throw changedGroup();
+      }
+      const choice = before.snapshot.sceneCatalog.find(scene => scene.id === id);
+      if (!choice) throw new Error(`That scene is unavailable on ${this.name}.`);
+      if (!choice.available) throw new Error(choice.unavailableReason);
+      if (before.snapshot.scene === id) return before.snapshot;
+      const settings = { ...before.snapshot.sceneSettings, scene: id };
+      const [r, g, b] = settings.primary;
+      const [r2, g2, b2] = settings.secondary;
+      return this.#verifyGroupRoute(lamp, before, '/api/sync/scene',
+        { scene: id, speed: settings.speed, intensity: settings.intensity, r, g, b, r2, g2, b2 },
+        { sceneSettings: settings, power: before.snapshot.power }, signal);
+    });
+  }
+
+  async #preflight(lamp, signal) {
+    signal?.throwIfAborted();
+    if (this.#needsCheck) throw new Error('Check status before sending another group change.');
+    const openedIncarnation = this.#snapshot.incarnation;
+    let before;
+    try {
+      before = await this.#liveGroup(lamp, signal);
+    } catch (error) {
+      if (error.staleSession) this.#needsCheck = true;
+      signal?.throwIfAborted();
+      throw readError(error, this.name);
+    }
+    signal?.throwIfAborted();
+    if (before.snapshot.incarnation !== openedIncarnation) {
+      this.#needsCheck = true;
+      throw changedGroup();
+    }
+    this.#snapshot = before.snapshot;
+    if (before.snapshot.busy) throw new Error(`Wait for ${this.name}’s setup or update to finish.`);
+    return before;
+  }
+
+  async #verifyGroupRoute(lamp, before, path, fields, expected, signal) {
+    // These routes authenticate the verified boot token but have no atomic group
+    // compare-and-set. Confirm the boot, order, settings and light after one POST.
+    let dispatched = false;
+    try {
+      await lamp.request(path, fields, undefined, () => {
+        signal?.throwIfAborted();
+        dispatched = true;
+      });
+    } catch (error) {
+      if (!dispatched) {
+        signal?.throwIfAborted();
+        throw error;
+      }
+      if (error.confirmed && error.status === 403) {
+        this.#needsCheck = true;
+        throw changedSession(this.name);
+      }
+      throw this.#uncertain();
+    }
+
+    let after;
+    try {
+      after = await this.#liveGroup(lamp);
+    } catch {
+      throw this.#uncertain();
+    }
+    if (!sameGroup(before.snapshot, after.snapshot) || !sameScene(expected.sceneSettings, after.snapshot.sceneSettings) ||
+        after.snapshot.effect !== before.snapshot.effect || after.snapshot.brightness !== (expected.brightness ?? before.snapshot.brightness) ||
+        after.snapshot.power !== expected.power) {
+      throw this.#uncertain();
+    }
+    this.#snapshot = after.snapshot;
+    return this.#snapshot;
+  }
+
+  async #sceneBrightness(lamp, opened, before, level, signal) {
+    const current = before.snapshot;
+    if (!current.sceneSettings || !opened.sceneSettings) throw new Error('Check status to verify the group’s scene before changing brightness.');
+    if (!sameGroup(opened, current) || !sameScene(opened.sceneSettings, current.sceneSettings) || opened.effect !== current.effect) {
+      this.#needsCheck = true;
+      throw changedGroup();
+    }
+    if (current.brightness === level) return current;
+    let latest;
+    try {
+      latest = await this.#experience.fresh();
+    } catch (error) {
+      signal?.throwIfAborted();
+      throw readError(error, this.name);
+    }
+    signal?.throwIfAborted();
+    if (latest.bootSession !== before.revision.bootSession) {
+      this.#needsCheck = true;
+      throw changedSession(this.name);
+    }
+    if (latest.syncRole !== 1 || latest.revision !== before.revision.revision || latest.mode !== current.effect ||
+        latest.power !== current.power || latest.brightness !== current.brightness) {
+      this.#needsCheck = true;
+      throw changedGroup();
+    }
+    // The preview handler requires a mode and preserves the scene only while the
+    // lamp's mode still matches. keepPower uses the lamp's power at execution.
+    return this.#verifyGroupRoute(lamp, before, '/api/preview', { mode: latest.mode, brightness: level, keepPower: 1 },
+      { sceneSettings: current.sceneSettings, power: current.power, brightness: level }, signal);
+  }
+
+  async #change(field, value, signal) {
+    return this.#run(async () => {
+      const lamp = this.#connected();
+      const opened = this.#snapshot;
+      const before = await this.#preflight(lamp, signal);
+      if (field === 'brightness' && (!opened.mirror || !before.snapshot.mirror)) {
+        return this.#sceneBrightness(lamp, opened, before, value, signal);
+      }
+      if (!before.snapshot.mirror && field === 'power') {
+        if (before.snapshot.power === value) return before.snapshot;
+        if (!before.snapshot.sceneSettings) throw new Error('Check status to verify the group’s scene before changing power.');
+        return this.#verifyGroupRoute(lamp, before, '/api/power', { on: Number(value) },
+          { sceneSettings: before.snapshot.sceneSettings, power: value }, signal);
+      }
+      if (!before.snapshot.mirror) throw new Error('Switch the group to Mirror before changing this setting.');
+      if (field === 'mode' && !effectAvailable(lamp.catalog, value)) throw new Error(`That effect is unavailable on ${this.name}.`);
+      if (before.revision[field] === value) return before.snapshot;
+
+      const fields = { [field]: field === 'power' ? Number(value) : value };
+      const draft = this.#experience.draft(before.revision, fields);
+      let dispatched = false;
+      this.#beforeWrite = () => {
+        signal?.throwIfAborted();
+        dispatched = true;
+      };
+      let receipt;
+      try {
+        receipt = await this.#experience.patch(draft);
+      } catch (error) {
+        if (!dispatched && signal?.aborted) {
+          // The session reserves the command before invoking the transport. An
+          // abort at the pre-write guard did not send that reserved command.
+          this.#experience.pending = null;
+          signal.throwIfAborted();
+        }
+        if (this.#experience.pending) throw this.#uncertain();
+        if (error.conflict || error.confirmed && error.status === 409) {
+          this.#needsCheck = true;
+          throw changedGroup();
+        }
+        if (error.confirmed && error.status === 429) throw new Error(`${this.name} is still processing recent commands. Try again in a moment.`);
+        throw readError(error, this.name);
+      } finally {
+        this.#beforeWrite = null;
+      }
+      if (receipt.outcome === 'rejected') {
+        this.#needsCheck = true;
+        throw new Error(`${this.name} declined the change. Check status before trying again.`);
+      }
+      if (receipt.outcome !== 'executed') throw this.#uncertain();
+
+      let after;
+      try {
+        after = await this.#liveGroup(lamp);
+      } catch {
+        throw this.#uncertain();
+      }
+      const expected = { mode: before.snapshot.effect, power: before.snapshot.power,
+        brightness: before.snapshot.brightness, [field]: value };
+      if (!sameGroup(before.snapshot, after.snapshot) || !after.snapshot.mirror ||
+          after.revision.revision < receipt.revision || after.snapshot.effect !== expected.mode ||
+          after.snapshot.power !== expected.power || after.snapshot.brightness !== expected.brightness) {
+        throw this.#uncertain();
+      }
+      this.#snapshot = after.snapshot;
+      return this.#snapshot;
+    });
+  }
+
+  #uncertain() {
+    this.#needsCheck = true;
+    return Object.assign(new Error(`${this.name} didn’t confirm the change. Check status before trying again.`), { uncertain: true });
+  }
+
+  async checkRemovals() {
+    return this.#run(async () => {
+      const lamp = this.#connected();
+      const before = await readDiagnostics(lamp, this.#target);
+      const reports = await Promise.all(this.#removals.map(async candidate => ({
+        id: candidate.id,
+        name: candidate.name,
+        status: before.members.some(member => member.id === candidate.id) ? await readCandidate(this.#http, candidate, this.id) : 'waiting'
+      })));
+      const after = await readDiagnostics(lamp, this.#target);
+      if (before.incarnation !== after.incarnation) throw new Error('The group changed during the check. Check its membership again.');
+      if (!this.#needsCheck) this.#snapshot = after;
+      // Coordinator order gives context, not authorization to remove a lamp.
+      return reports.map(report => after.members.some(member => member.id === report.id) ? report : { ...report, status: 'cleared' });
+    });
+  }
+}
