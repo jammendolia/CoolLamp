@@ -18,7 +18,7 @@ function button(label, action, className = 'text-button') {
   return result;
 }
 
-export function mountPeopleAccess({ client, directory, navigation }) {
+export function mountPeopleAccess({ client, directory, navigation, onSignedOut }) {
   let busy = false;
 
   function setBusy(value, message = '') {
@@ -49,7 +49,6 @@ export function mountPeopleAccess({ client, directory, navigation }) {
 
   function renderPeople() {
     const { session, view, signedIn } = client.state;
-    $('people-sign-in').hidden = signedIn;
     $('people-signed-in').hidden = !signedIn;
     $('people-home-content').hidden = !view;
     $('people-no-home').hidden = !signedIn || Boolean(view) || Boolean(session?.pendingInvitations?.length);
@@ -124,11 +123,7 @@ export function mountPeopleAccess({ client, directory, navigation }) {
   $('settings-home').onclick = () => navigation.show('home');
   $('open-people-access').onclick = () => { navigation.show('people-access'); renderPeople(); };
   $('people-settings').onclick = () => navigation.show('settings');
-  $('people-sign-in-form').onsubmit = event => {
-    event.preventDefault();
-    return action('Signing in…', () => client.signIn({ email: $('people-email').value, displayName: $('people-name').value }), 'Signed in.');
-  };
-  $('people-sign-out').onclick = () => action('Signing out…', () => client.signOut(), 'Signed out.');
+  $('people-sign-out').onclick = () => action('Signing out…', async () => { await client.signOut(); onSignedOut?.(); }, 'Signed out.');
   $('invite-form').onsubmit = event => {
     event.preventDefault();
     return action('Sending invitation…', () => client.invite($('invite-email').value, $('invite-name').value), 'Invitation sent.');
@@ -140,7 +135,6 @@ export function mountPeopleAccess({ client, directory, navigation }) {
   };
 
   client.subscribe(renderPeople);
-  void client.restore().then(renderPeople).catch(error => text('people-feedback', error.message));
   renderPeople();
   return { render: renderPeople };
 }

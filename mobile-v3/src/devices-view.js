@@ -10,7 +10,7 @@ import { mountBrightness } from './brightness-control.js';
 import { lampPlaybackView, quickEffects } from './playback-controls.js';
 
 const artwork = { corkscrew, edison, helix, knot, 'large-helix': largeHelix, sonata, 'treble-clef': trebleClef };
-const pages = { home: 'home-title', devices: 'devices-title', updates: 'updates-title', settings: 'settings-title',
+const pages = { 'account-access': 'account-access-title', home: 'home-title', devices: 'devices-title', updates: 'updates-title', settings: 'settings-title',
   'people-access': 'people-access-title', 'add-device': 'add-device-title', 'device-detail': 'device-detail-title', group: 'group-title' };
 const sightingLifetime = 10000;
 const pairingSearchTime = 15000;

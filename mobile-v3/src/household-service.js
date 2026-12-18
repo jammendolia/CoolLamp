@@ -85,15 +85,49 @@ export class HouseholdServiceClient {
     return this.state;
   }
 
-  async signIn({ email, displayName }) {
-    const installation = await this.identity.ensure();
-    const result = await this.request('/v1/auth/development-sign-in', { method: 'POST', token: '', body: { email, displayName, installation } });
+  async acceptAuthentication(result) {
+    if (typeof result?.sessionToken !== 'string' || !result.sessionToken) throw failure('The account service returned an invalid session.');
     this.token = result.sessionToken;
     await this.sessions.write(this.token);
     this.session = await this.request('/v1/session');
     if (this.session.homes.length) await this.refresh(this.session.homes[0].id);
-    this.publish();
+    else { this.view = null; this.publish(); }
     return this.state;
+  }
+
+  async beginRegistration({ email, password, displayName }) {
+    const installation = await this.identity.ensure();
+    return this.request('/v1/auth/register/start', { method: 'POST', token: '', body: { email, password, displayName, installation } });
+  }
+
+  async verifyRegistration(challengeId, code) {
+    return this.acceptAuthentication(await this.request('/v1/auth/register/verify', { method: 'POST', token: '', body: { challengeId, code } }));
+  }
+
+  async passwordLogin({ email, password }) {
+    const installation = await this.identity.ensure();
+    return this.acceptAuthentication(await this.request('/v1/auth/login/password', { method: 'POST', token: '', body: { email, password, installation } }));
+  }
+
+  async providerLogin(provider, authorization) {
+    const installation = await this.identity.ensure();
+    return this.acceptAuthentication(await this.request('/v1/auth/login/provider', { method: 'POST', token: '', body: { provider, authorization, installation } }));
+  }
+
+  async linkProvider(provider, authorization) {
+    return this.request(`/v1/auth/providers/${provider}/link`, { method: 'POST', body: { authorization } });
+  }
+
+  async beginPasswordReset(email) {
+    return this.request('/v1/auth/password-reset/start', { method: 'POST', token: '', body: { email } });
+  }
+
+  async completePasswordReset(challengeId, code, password) {
+    return this.request('/v1/auth/password-reset/complete', { method: 'POST', token: '', body: { challengeId, code, password } });
+  }
+
+  async registerEnvelopeRecipient(recipient) {
+    return this.request('/v1/installations/envelope-key', { method: 'POST', body: recipient });
   }
 
   async refresh(homeId = this.homeId) {
@@ -105,6 +139,7 @@ export class HouseholdServiceClient {
   }
 
   async signOut() {
+    if (this.token) await this.request('/v1/session/logout', { method: 'POST' }).catch(() => {});
     this.token = ''; this.session = null; this.view = null;
     await this.sessions.write('');
     this.publish();
@@ -114,6 +149,11 @@ export class HouseholdServiceClient {
     this.view = await this.request(`/v1/homes/${this.homeId}/migrate-existing`, { method: 'POST', body: { name, devices, groups } });
     this.publish(); return this.view;
   }
+  async createHome(name) {
+    const result = await this.request('/v1/homes', { method: 'POST', body: { name } });
+    await this.refresh(result.homeId); return result;
+  }
+  async selectHome(homeId) { return this.refresh(homeId); }
   async invite(recipientEmail, recipientName) {
     const result = await this.request(`/v1/homes/${this.homeId}/invitations`, { method: 'POST', body: { recipientEmail, recipientName } });
     await this.refresh(); return result;
@@ -121,6 +161,14 @@ export class HouseholdServiceClient {
   async accept(invitationId) {
     const result = await this.request(`/v1/invitations/${invitationId}/accept`, { method: 'POST' });
     await this.refresh(result.homeId); return result;
+  }
+  async grantDeliveryWork() { return (await this.request(`/v1/homes/${this.homeId}/grant-deliveries`)).deliveries; }
+  async uploadGrantEnvelope(deliveryId, value) {
+    return this.request(`/v1/homes/${this.homeId}/grant-deliveries/${deliveryId}/envelope`, { method: 'POST', body: value });
+  }
+  async grantEnvelopes() { return (await this.request(`/v1/homes/${this.homeId}/grant-envelopes`)).deliveries; }
+  async confirmGrantDelivery(deliveryId, confirmation) {
+    return this.request(`/v1/homes/${this.homeId}/grant-deliveries/${deliveryId}/confirm`, { method: 'POST', body: confirmation });
   }
   async revokePhone(installationId) {
     const result = await this.request(`/v1/homes/${this.homeId}/installations/${installationId}/revoke`, { method: 'POST' });

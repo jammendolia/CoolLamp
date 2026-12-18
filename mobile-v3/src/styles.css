@@ -99,6 +99,12 @@ button:disabled { cursor: default; color: var(--muted); }
 .danger-button { color: #8a2929; }
 #connect-current-home { width: 100%; margin-bottom: .75rem; }
 #people-feedback:not(:empty) { margin-top: .75rem; }
+.provider-actions { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
+#account-access .device-panel { margin-bottom: .75rem; }
+#account-access form, #create-home-form, #create-additional-home-form { display: grid; gap: .55rem; }
+#account-access .text-button, #account-access .secondary-button { margin-top: .6rem; }
+#account-provider-actions .secondary-button { margin-top: 0; }
+#home-selector { margin-top: .35rem; max-width: 15rem; }
 .device-panel > p { margin-top: .4rem; }
 .device-panel > button { margin-top: .75rem; }
 .device-panel form { padding-bottom: 0; }

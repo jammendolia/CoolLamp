@@ -9,8 +9,50 @@
 </head>
 <body>
   <main>
-    <section id="home" aria-labelledby="home-title">
-      <header class="page-header"><div class="section-heading"><h1 id="home-title" tabindex="-1">Your lights</h1><button class="text-button" id="open-settings" type="button">Settings</button></div></header>
+    <section id="account-access" aria-labelledby="account-access-title">
+      <header class="page-header"><h1 id="account-access-title" tabindex="-1">Welcome to CoolLamp</h1><p class="secondary-copy">Sign in to see every Home you own or share.</p></header>
+      <section id="account-sign-in" class="device-panel">
+        <h2>Sign in</h2>
+        <form id="account-sign-in-form">
+          <label for="account-sign-in-email">Email</label><input id="account-sign-in-email" type="email" autocomplete="username" required maxlength="254">
+          <label for="account-sign-in-password">Password</label><input id="account-sign-in-password" type="password" autocomplete="current-password" required maxlength="128">
+          <button class="primary-button" type="submit">Sign in</button>
+        </form>
+        <button class="text-button" id="account-forgot-password" type="button">Forgot password?</button>
+        <button class="secondary-button" id="account-open-register" type="button">Create account</button>
+      </section>
+      <section id="account-register" class="device-panel" hidden>
+        <h2>Create account</h2>
+        <form id="account-register-form">
+          <label for="account-register-name">Name</label><input id="account-register-name" autocomplete="name" required maxlength="64">
+          <label for="account-register-email">Email</label><input id="account-register-email" type="email" autocomplete="username" required maxlength="254">
+          <label for="account-register-password">Password</label><input id="account-register-password" type="password" autocomplete="new-password" required minlength="15" maxlength="128" aria-describedby="account-password-help">
+          <p id="account-password-help" class="secondary-copy">Use at least 15 characters. Spaces and passphrases are welcome.</p>
+          <button class="primary-button" type="submit">Continue</button>
+        </form>
+        <button class="text-button" id="account-open-sign-in" type="button">I already have an account</button>
+      </section>
+      <section id="account-verify" class="device-panel" hidden>
+        <h2>Verify your email</h2><p id="account-development-code" class="secondary-copy"></p>
+        <form id="account-verify-form"><label for="account-verification-code">Verification code</label><input id="account-verification-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required><button class="primary-button" type="submit">Verify account</button></form>
+        <button class="text-button" id="account-verification-back" type="button">Start again</button>
+      </section>
+      <section id="account-reset-request" class="device-panel" hidden>
+        <h2>Reset password</h2><p class="secondary-copy">We’ll send reset instructions if this email has a password account.</p>
+        <form id="account-reset-request-form"><label for="account-reset-email">Email</label><input id="account-reset-email" type="email" autocomplete="username" required maxlength="254"><button class="primary-button" type="submit">Send reset instructions</button></form>
+        <button class="text-button" id="account-reset-cancel" type="button">Back to sign in</button>
+      </section>
+      <section id="account-reset-complete" class="device-panel" hidden>
+        <h2>Choose a new password</h2><p id="account-development-reset" class="secondary-copy"></p>
+        <form id="account-reset-complete-form"><label for="account-reset-code">Reset code</label><input id="account-reset-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required><label for="account-reset-password">New password</label><input id="account-reset-password" type="password" autocomplete="new-password" minlength="15" maxlength="128" required><button class="primary-button" type="submit">Reset password</button></form>
+      </section>
+      <section id="account-provider-actions" class="device-panel"><h2>Or continue with</h2><div class="provider-actions"><button class="secondary-button" data-provider="apple" type="button">Apple</button><button class="secondary-button" data-provider="google" type="button">Google</button><button class="secondary-button" data-provider="facebook" type="button">Facebook</button></div><p class="secondary-copy">Provider adapters are disabled in this development preview.</p></section>
+      <p id="account-feedback" class="secondary-copy" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="home" aria-labelledby="home-title" hidden>
+      <header class="page-header"><div class="section-heading"><div><h1 id="home-title" tabindex="-1">Your lights</h1><select id="home-selector" aria-label="Selected Home" hidden></select></div><button class="text-button" id="open-settings" type="button">Settings</button></div></header>
+      <section id="home-account-empty" class="device-panel" hidden><h2>Create your first Home</h2><p class="secondary-copy">A Home keeps its devices, people, Rooms, and groups separate from every other Home.</p><form id="create-home-form"><label for="create-home-name">Home name</label><input id="create-home-name" required maxlength="64" value="My home"><button class="primary-button" type="submit">Create Home</button></form></section>
       <section id="home-groups" aria-label="Group controls" hidden></section>
       <section id="home-shared-groups" aria-label="Shared Home groups" hidden></section>
       <ul id="home-lamp-shortcuts" class="device-list home-shortcuts" aria-label="Lamp shortcuts" hidden></ul>
@@ -27,20 +69,13 @@
       <header class="page-header"><button class="text-button" id="settings-home" type="button">‹ Home</button><h1 id="settings-title" tabindex="-1">Settings</h1></header>
       <button class="secondary-button devices-entry" id="open-people-access" type="button">People &amp; access <span aria-hidden="true">›</span></button>
       <p class="secondary-copy">Invite people, review phones, and manage access to this Home.</p>
+      <p id="settings-account" class="secondary-copy"></p>
+      <section class="device-panel"><h2>Homes</h2><p class="secondary-copy">Keep separate properties and shared Homes isolated.</p><form id="create-additional-home-form"><label for="create-additional-home-name">New Home name</label><input id="create-additional-home-name" required maxlength="64"><button class="secondary-button" type="submit">Create another Home</button></form></section>
     </section>
 
     <section id="people-access" hidden aria-labelledby="people-access-title">
       <header class="page-header"><button class="text-button" id="people-settings" type="button">‹ Settings</button><h1 id="people-access-title" tabindex="-1">People &amp; access</h1><p id="people-home-name" class="secondary-copy"></p></header>
       <p class="development-notice">Development service · Simulated devices</p>
-      <section id="people-sign-in" class="device-panel">
-        <h2>Sign in</h2>
-        <p class="secondary-copy">Use the verified account that received the invitation. This preview sign-in stands in for production passkeys.</p>
-        <form id="people-sign-in-form">
-          <label for="people-name">Name</label><input id="people-name" autocomplete="name" required maxlength="64">
-          <label for="people-email">Email</label><input id="people-email" type="email" autocomplete="email" required maxlength="254">
-          <button class="primary-button" type="submit">Sign in</button>
-        </form>
-      </section>
       <section id="people-signed-in" class="device-panel" hidden>
         <div class="section-heading"><div><h2>Account</h2><p id="people-account" class="secondary-copy"></p></div><button id="people-sign-out" class="text-button" type="button">Sign out</button></div>
       </section>

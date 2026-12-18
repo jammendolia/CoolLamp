@@ -17,7 +17,7 @@ test('native installation identity stays distinct from the signed-in account', a
 });
 
 test('client restores a joined phone and reconciles a lost command response without replay', async t => {
-  const service = new HouseholdDevelopmentService();
+  const service = new HouseholdDevelopmentService({ exposeDevelopmentCodes: true });
   const server = createHouseholdServer(service).listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => server.close());
@@ -32,7 +32,8 @@ test('client restores a joined phone and reconciles a lost command response with
   const sessions = { read: async () => saved, write: async value => { saved = value; } };
   const installation = { ensure: async () => identity('2') };
   const client = new HouseholdServiceClient({ baseUrl, identity: installation, sessions });
-  await client.signIn({ email: 'lisa@example.com', displayName: 'Lisa' });
+  const registration = await client.beginRegistration({ email: 'lisa@example.com', displayName: 'Lisa', password: 'a useful long passphrase' });
+  await client.verifyRegistration(registration.challengeId, registration.developmentCode);
   await client.accept(invitation.id);
   assert.deepEqual(client.directoryDevices().map(row => row.id), ['a10000000001']);
 

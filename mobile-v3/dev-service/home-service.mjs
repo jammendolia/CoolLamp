@@ -1,8 +1,11 @@
 import { createHash, randomBytes as systemRandomBytes } from 'node:crypto';
+import { AccountAuth } from './account-auth.mjs';
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const DEVICE_ID = /^(?!0{12}$)[a-f0-9]{12}$/;
 const OPAQUE_ID = /^(?!0{32}$)[a-f0-9]{32}$/;
+const TRANSACTION_ID = /^(?!0{16}$)[a-f0-9]{16}$/;
+const BASE64URL = /^[A-Za-z0-9_-]+$/;
 const encoder = new TextEncoder();
 
 export class ServiceError extends Error {
@@ -25,11 +28,16 @@ const cleanName = (value, label = 'name') => {
   return result;
 };
 const clone = value => structuredClone(value);
+const decoded = value => {
+  if (typeof value !== 'string' || !value.length || !BASE64URL.test(value)) return null;
+  try { return Buffer.from(value, 'base64url'); } catch { return null; }
+};
+const point = value => { const raw = decoded(value); return raw?.length === 65 && raw[0] === 4; };
 
 function emptyState() {
   return {
     version: 1, accounts: {}, installations: {}, sessions: {}, homes: {}, memberships: {},
-    grants: {}, invitations: {}, devices: {}, groups: {}, commandReceipts: {}
+    grants: {}, invitations: {}, devices: {}, groups: {}, commandReceipts: {}, grantDeliveries: {}
   };
 }
 
@@ -43,18 +51,49 @@ function exactInstallation(value) {
   };
 }
 
+function exactRecipient(value, installationId) {
+  if (!value || Object.keys(value).sort().join('|') !== ['installationId', 'keyGeneration', 'keyId', 'publicKey'].sort().join('|') ||
+      value.installationId !== installationId || !OPAQUE_ID.test(value.keyId || '') || value.keyGeneration !== 1 ||
+      !point(value.publicKey)) {
+    fail(400, 'invalid-envelope-key', 'This phone returned an invalid household envelope key.');
+  }
+  return clone(value);
+}
+
+function exactEnvelope(value, key) {
+  if (!value || Object.keys(value).sort().join('|') !== ['algorithm', 'ciphertext', 'ephemeralPublicKey', 'keyGeneration', 'keyId', 'nonce', 'version'].sort().join('|') ||
+      value.version !== 1 || value.algorithm !== 'P256-HKDF-SHA256-A256GCM' || value.keyId !== key.keyId || value.keyGeneration !== key.keyGeneration ||
+      decoded(value.nonce)?.length !== 12 || !point(value.ephemeralPublicKey) || !decoded(value.ciphertext) ||
+      decoded(value.ciphertext).length < 17 || decoded(value.ciphertext).length > 3072) {
+    fail(400, 'invalid-grant-envelope', 'The encrypted household grant is invalid.');
+  }
+  return clone(value);
+}
+
 export class HouseholdDevelopmentService {
-  constructor({ state = emptyState(), now = () => Date.now(), randomBytes = systemRandomBytes, onChange = () => {} } = {}) {
+  constructor({ state = emptyState(), now = () => Date.now(), randomBytes = systemRandomBytes, onChange = () => {},
+    passwordHasher, verifyProvider, deliverAuthMessage, challengeSecret, exposeDevelopmentCodes = false } = {}) {
     if (state?.version !== 1) throw Error('Unsupported development Home database.');
     this.state = clone(state);
+    this.state.grantDeliveries ||= {};
     this.now = now;
     this.randomBytes = randomBytes;
     this.onChange = onChange;
+    this.auth = new AccountAuth({ state: this.state, now, randomBytes, changed: () => this.changed(), id: () => this.id(),
+      timestamp: offset => this.timestamp(offset), validateInstallation: exactInstallation,
+      passwordHasher, verifyProvider, deliverAuthMessage, challengeSecret, exposeDevelopmentCodes,
+      authorizeInstallation: (account, installation) => this.authorizeInstallationForMemberships(account, installation) });
   }
 
   id() {
     let value;
     do value = this.randomBytes(16).toString('hex'); while (!OPAQUE_ID.test(value));
+    return value;
+  }
+
+  transactionId() {
+    let value;
+    do value = this.randomBytes(8).toString('hex'); while (!TRANSACTION_ID.test(value));
     return value;
   }
 
@@ -97,6 +136,15 @@ export class HouseholdDevelopmentService {
       pendingInvitations: this.pendingInvitations(account.email) };
   }
 
+  beginRegistration(value) { return this.auth.beginRegistration(value); }
+  verifyRegistration(value) { return this.auth.verifyRegistration(value); }
+  passwordLogin(value) { return this.auth.passwordLogin(value); }
+  providerLogin(value) { return this.auth.providerLogin(value); }
+  beginPasswordReset(value) { return this.auth.beginPasswordReset(value); }
+  completePasswordReset(value) { return this.auth.completePasswordReset(value); }
+  linkProvider(token, value) { return this.auth.linkProvider(this.authenticate(token), value); }
+  logout(token) { return this.auth.logout(this.authenticate(token).session); }
+
   createFirstHome(account, installation) {
     const home = { id: this.id(), name: 'Primary home', revision: 1, authorizationRevision: 1, createdAt: this.timestamp() };
     const membership = { id: this.id(), homeId: home.id, accountId: account.id, role: 'owner', status: 'active', changedAt: this.timestamp() };
@@ -105,6 +153,34 @@ export class HouseholdDevelopmentService {
     Object.assign(this.state.homes, { [home.id]: home });
     Object.assign(this.state.memberships, { [membership.id]: membership });
     Object.assign(this.state.grants, { [grant.id]: grant });
+  }
+
+  authorizeInstallationForMemberships(account, installation) {
+    for (const membership of Object.values(this.state.memberships).filter(row => row.accountId === account.id && row.status === 'active')) {
+      const previous = Object.values(this.state.grants).find(row => row.membershipId === membership.id && row.installationId === installation.id);
+      if (previous) continue; // A revoked per-Home phone grant is a durable fence.
+      const home = this.state.homes[membership.homeId];
+      if (!home) continue;
+      home.authorizationRevision++; home.revision++;
+      for (const grant of Object.values(this.state.grants)) if (grant.homeId === home.id && grant.status === 'active') grant.authorizationRevision = home.authorizationRevision;
+      const permissions = membership.role === 'owner' ? ['control', 'organize', 'automations', 'people', 'device-care', 'integrations'] :
+        membership.role === 'admin' ? ['control', 'organize', 'automations', 'people'] : ['control', 'automations'];
+      const grant = { id: this.id(), homeId: home.id, membershipId: membership.id, installationId: installation.id,
+        permissions, status: 'active', authorizationRevision: home.authorizationRevision };
+      this.state.grants[grant.id] = grant;
+      for (const device of Object.values(this.state.devices)) if (device.homeId === home.id && device.online) device.authorizationRevision = home.authorizationRevision;
+    }
+  }
+
+  createHome(token, { name = 'My home' } = {}) {
+    const { account, installation } = this.authenticate(token);
+    const home = { id: this.id(), name: cleanName(name, 'Home name'), revision: 1, authorizationRevision: 1, createdAt: this.timestamp() };
+    const membership = { id: this.id(), homeId: home.id, accountId: account.id, role: 'owner', status: 'active', changedAt: this.timestamp() };
+    const grant = { id: this.id(), homeId: home.id, membershipId: membership.id, installationId: installation.id,
+      permissions: ['control', 'organize', 'automations', 'people', 'device-care', 'integrations'], status: 'active', authorizationRevision: 1 };
+    this.state.homes[home.id] = home; this.state.memberships[membership.id] = membership; this.state.grants[grant.id] = grant;
+    this.changed();
+    return { version: 1, homeId: home.id, home: clone(home) };
   }
 
   authenticate(token) {
@@ -118,8 +194,17 @@ export class HouseholdDevelopmentService {
   sessionView(token) {
     const { account, installation } = this.authenticate(token);
     return { version: 1, account: clone(account), installationId: installation.id,
-      homes: Object.values(this.state.homes).filter(home => this.membership(home.id, account.id)).map(home => ({ id: home.id, name: home.name })),
+      homes: Object.values(this.state.homes).filter(home => this.membership(home.id, account.id) && this.grant(home.id, installation.id)).map(home => ({ id: home.id, name: home.name })),
       pendingInvitations: this.pendingInvitations(account.email) };
+  }
+
+  registerEnvelopeRecipient(token, recipient) {
+    const { installation } = this.authenticate(token);
+    const value = exactRecipient(recipient, installation.id), saved = installation.envelopeRecipient;
+    if (saved && JSON.stringify(saved) !== JSON.stringify(value)) fail(409, 'envelope-key-conflict', 'This installation already has a different household envelope key.');
+    installation.envelopeRecipient = value;
+    this.changed();
+    return { version: 1, recipient: clone(value) };
   }
 
   pendingInvitations(email) {
@@ -203,10 +288,77 @@ export class HouseholdDevelopmentService {
     home.revision++;
     const targetPropagation = Object.values(this.state.devices).filter(row => row.homeId === home.id).map(device => {
       if (device.online) device.authorizationRevision = home.authorizationRevision;
-      return { deviceId: device.id, outcome: device.online ? 'applied' : 'unavailable', appliedAuthorizationRevision: device.authorizationRevision };
+      let grantDelivery = null;
+      if (identity.installation.envelopeRecipient && ['lamp', 'superlamp'].includes(device.kind)) {
+        const id = this.id();
+        grantDelivery = { id, homeId: home.id, invitationId: invitation.id, grantId: grant.id, installationId: identity.installation.id,
+          deviceId: device.id, phone: this.transactionId(), lampRequestId: this.transactionId(),
+          state: device.online ? 'awaiting-owner' : 'target-unavailable', expiresAt: invitation.expiresAt, envelope: null,
+          createdAt: this.timestamp(), deliveredAt: null };
+        this.state.grantDeliveries[id] = grantDelivery;
+      }
+      return { deviceId: device.id, outcome: grantDelivery?.state || (device.online ? 'applied' : 'unavailable'),
+        appliedAuthorizationRevision: device.authorizationRevision, grantDeliveryId: grantDelivery?.id || null };
     });
     this.changed();
     return { version: 1, outcome: 'applied', homeId: home.id, membershipId: membership.id, grantId: grant.id, targetPropagation };
+  }
+
+  deliveryBinding(delivery) {
+    const recipient = this.state.installations[delivery.installationId]?.envelopeRecipient;
+    if (!recipient) fail(409, 'envelope-key-missing', 'The invited phone has no household envelope key.');
+    return { version: 1, homeId: delivery.homeId, deliveryId: delivery.id, invitationId: delivery.invitationId,
+      deviceId: delivery.deviceId, installationId: delivery.installationId, phone: delivery.phone,
+      lampRequestId: delivery.lampRequestId, keyId: recipient.keyId, keyGeneration: recipient.keyGeneration, expiresAt: delivery.expiresAt };
+  }
+
+  grantDeliveryWork(token, homeId) {
+    const context = this.requireHome(token, homeId, 'people');
+    if (!['owner', 'admin'].includes(context.membership.role)) fail(403, 'permission-denied', 'Members cannot provision lamp access.');
+    return { version: 1, deliveries: Object.values(this.state.grantDeliveries)
+      .filter(row => row.homeId === homeId && row.state === 'awaiting-owner' && Date.parse(row.expiresAt) > this.now())
+      .map(row => ({ binding: this.deliveryBinding(row), recipient: clone(this.state.installations[row.installationId].envelopeRecipient) })) };
+  }
+
+  uploadGrantEnvelope(token, homeId, deliveryId, request) {
+    this.requireHome(token, homeId, 'people');
+    const delivery = this.state.grantDeliveries[deliveryId];
+    if (!delivery || delivery.homeId !== homeId) fail(404, 'delivery-not-found', 'Household grant delivery not found.');
+    const binding = this.deliveryBinding(delivery);
+    if (Date.parse(delivery.expiresAt) <= this.now()) { delivery.state = 'expired'; delivery.envelope = null; this.changed(); fail(410, 'delivery-expired', 'This household grant delivery expired.'); }
+    if (JSON.stringify(request?.binding) !== JSON.stringify(binding)) fail(409, 'delivery-binding-changed', 'The household grant delivery binding changed.');
+    const recipient = this.state.installations[delivery.installationId].envelopeRecipient;
+    const envelope = exactEnvelope(request?.envelope, recipient);
+    if (delivery.state === 'awaiting-recipient') {
+      if (JSON.stringify(delivery.envelope) !== JSON.stringify(envelope)) fail(409, 'delivery-envelope-conflict', 'A different encrypted grant is already waiting.');
+      return { version: 1, outcome: 'stored', deliveryId };
+    }
+    if (delivery.state !== 'awaiting-owner') fail(409, 'delivery-state', 'This household grant delivery is no longer waiting for the owner.');
+    delivery.envelope = envelope; delivery.state = 'awaiting-recipient'; delivery.storedAt = this.timestamp();
+    this.changed();
+    return { version: 1, outcome: 'stored', deliveryId };
+  }
+
+  recipientGrantEnvelopes(token, homeId) {
+    const context = this.requireHome(token, homeId, 'control');
+    return { version: 1, deliveries: Object.values(this.state.grantDeliveries)
+      .filter(row => row.homeId === homeId && row.installationId === context.installation.id && row.state === 'awaiting-recipient' && Date.parse(row.expiresAt) > this.now())
+      .map(row => ({ binding: this.deliveryBinding(row), envelope: clone(row.envelope) })) };
+  }
+
+  confirmGrantDelivery(token, homeId, deliveryId, confirmation) {
+    const context = this.requireHome(token, homeId, 'control'), delivery = this.state.grantDeliveries[deliveryId];
+    if (!delivery || delivery.homeId !== homeId || delivery.installationId !== context.installation.id) fail(404, 'delivery-not-found', 'Household grant delivery not found.');
+    if (!confirmation || Object.keys(confirmation).sort().join('|') !== ['lampBootSession', 'outcome', 'responseRequestId'].sort().join('|') ||
+        confirmation.outcome !== 'verified' || !TRANSACTION_ID.test(confirmation.lampBootSession || '') || !TRANSACTION_ID.test(confirmation.responseRequestId || '')) {
+      fail(400, 'invalid-delivery-confirmation', 'The verified lamp readback is invalid.');
+    }
+    if (delivery.state === 'delivered') return { version: 1, outcome: 'verified', deliveryId };
+    if (Date.parse(delivery.expiresAt) <= this.now()) { delivery.state = 'expired'; delivery.envelope = null; this.changed(); fail(410, 'delivery-expired', 'This household grant delivery expired.'); }
+    if (delivery.state !== 'awaiting-recipient') fail(409, 'delivery-state', 'This household grant is not waiting for the invited phone.');
+    delivery.state = 'delivered'; delivery.deliveredAt = this.timestamp(); delivery.confirmation = clone(confirmation); delivery.envelope = null;
+    this.changed();
+    return { version: 1, outcome: 'verified', deliveryId };
   }
 
   homeView(token, homeId) {
@@ -267,13 +419,16 @@ export class HouseholdDevelopmentService {
     const grants = Object.values(this.state.grants).filter(row => row.homeId === homeId && row.installationId === installationId && row.status === 'active');
     if (!grants.length) fail(404, 'installation-not-found', 'That phone does not have access.');
     if (grants.some(grant => this.state.memberships[grant.membershipId]?.role === 'owner')) {
-      fail(400, 'owner-phone-protected', 'Owner phone removal needs the separate owner-recovery flow.');
+      const otherOwnerPhone = Object.values(this.state.grants).some(grant => grant.homeId === homeId && grant.installationId !== installationId &&
+        grant.status === 'active' && this.state.memberships[grant.membershipId]?.role === 'owner');
+      if (!otherOwnerPhone) fail(400, 'owner-phone-protected', 'The last owner phone needs the separate owner-recovery flow.');
     }
     for (const grant of grants) grant.status = 'revoked';
     context.home.authorizationRevision++;
     for (const grant of Object.values(this.state.grants)) if (grant.homeId === homeId && grant.status === 'active') grant.authorizationRevision = context.home.authorizationRevision;
     for (const device of Object.values(this.state.devices)) if (device.homeId === homeId && device.online) device.authorizationRevision = context.home.authorizationRevision;
     for (const session of Object.values(this.state.sessions)) if (session.installationId === installationId) session.revokedAt = this.timestamp();
+    for (const delivery of Object.values(this.state.grantDeliveries)) if (delivery.homeId === homeId && delivery.installationId === installationId && delivery.state !== 'delivered') { delivery.state = 'revoked'; delivery.envelope = null; }
     this.changed();
     return { version: 1, outcome: 'applied', installationId };
   }
@@ -290,6 +445,7 @@ export class HouseholdDevelopmentService {
     for (const grant of Object.values(this.state.grants)) if (grant.homeId === homeId && grant.status === 'active') grant.authorizationRevision = context.home.authorizationRevision;
     for (const device of Object.values(this.state.devices)) if (device.homeId === homeId && device.online) device.authorizationRevision = context.home.authorizationRevision;
     for (const session of Object.values(this.state.sessions)) if (installationIds.includes(session.installationId)) session.revokedAt = this.timestamp();
+    for (const delivery of Object.values(this.state.grantDeliveries)) if (delivery.homeId === homeId && installationIds.includes(delivery.installationId) && delivery.state !== 'delivered') { delivery.state = 'revoked'; delivery.envelope = null; }
     this.changed();
     return { version: 1, outcome: 'applied', membershipId: membership.id, installationIds };
   }

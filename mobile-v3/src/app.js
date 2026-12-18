@@ -13,6 +13,7 @@ import { mountUpdates } from './updates-view.js';
 import { mountUpdateBadge } from './update-badge.js';
 import { HouseholdServiceClient, HouseholdSessionStore, PreviewInstallationIdentity } from './household-service.js';
 import { mountPeopleAccess } from './people-access-view.js';
+import { mountAccountAccess } from './account-access-view.js';
 import { firmwareBase64 } from '../../mobile/src/bluetooth-firmware.js';
 import './styles.css';
 
@@ -72,7 +73,8 @@ const devices = mountDevices({
   },
   group: { open: openGroup }
 });
-mountPeopleAccess({ client: household, directory, navigation: devices });
+const accountAccess = mountAccountAccess({ client: household, navigation: devices });
+mountPeopleAccess({ client: household, directory, navigation: devices, onSignedOut: () => accountAccess.showSignedOut() });
 const updateManager = new UpdateManager({
   directory, transport: new UpdateTransport({ http: CapacitorHttp, credential, factoryPassword: defaultPassword,
     privateRelease: isNative ? __COOLLAMP_PREVIEW_PRIVATE_UPDATE__ : null,

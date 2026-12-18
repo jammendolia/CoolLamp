@@ -8,8 +8,15 @@ remain future work.
 
 - Settings -> **People & access** in the CoolLamp 2.0 redesign.
 - Separate account, Home membership, and app-installation records.
-- A verified-email development sign-in that recovers pending invitations after
-  App Store installation. It deliberately stands in for production passkeys.
+- A server-side development account flow with verified email/password
+  registration, password login and reset, revocable sessions, per-phone
+  installation registration, and pending-invitation recovery after reinstall.
+- Trusted-provider boundaries for Apple, Google, and Facebook. Provider subject
+  identifiers remain distinct from email, and a matching email never silently
+  links an existing account.
+- Explicit multi-Home creation and switching. A new phone joins an account and
+  receives only non-revoked per-Home installation grants; login never invents a
+  new Home or restores a revoked Home grant.
 - Single-use, seven-day, recipient-bound Member invitations.
 - One Home join that populates the redesign's master Devices directory and
   displays shared groups with stable device and group IDs.
@@ -51,14 +58,20 @@ Usable now:
 
 Still missing for a real Lisa test:
 
-1. A production account provider and passkey registration/assertion API.
+1. Production mail and Apple/Google/Facebook adapters, passkey
+   registration/assertion, a breached-password blocklist, production Argon2id
+   parameters, abuse controls, in-app account deletion, and an
+   account/provider recovery review. The
+   preview returns codes only because its server is loopback-only development
+   infrastructure.
 2. A contract-complete Home authority that emits the v1 mutation requests,
    receipts, snapshots, invalidations, authority generations, and binding
    epochs. The development JSON service exercises the security relationships
    but is not that authority.
-3. A confidential Home-to-`LampHousehold` compatibility adapter that creates
-   and adopts a member's real per-lamp grants, stores each phone secret only in the
-   native vault, and reports every target's signed fresh-state result.
+3. Native implementations of the now-defined household envelope interface.
+   The development slice has an installation-bound opaque relay and a
+   `LampHousehold` compatibility adapter, but the iOS/Android key-agreement
+   methods and protected-Bluetooth RPC binding are not yet wired into a build.
 4. Bridge forwarding for mesh-only products. The existing Heltec OWNER password
    and fleet key are not household membership.
 5. Real group and Scene command adaptation for a member. Groups are visible in
@@ -80,8 +93,24 @@ service's relying-party domain in its `webcredentials` Associated Domains
 entitlement. Provide a reviewed recovery route and allow more than one passkey
 per account; never treat sign-in alone as Home authorization.
 
-The preview's email-only `development-sign-in` endpoint is a fixture. The
-service binds to loopback and accepts browser requests from local origins.
+The unauthenticated `development-sign-in` endpoint has been removed. The
+loopback preview exposes eight-digit development verification/reset codes in
+the response so its UI can exercise the lifecycle without a mail account. If
+that development flag is disabled, registration and reset fail closed unless a
+mail-delivery adapter is configured. Password records use salted scrypt in the
+development database; production should use reviewed Argon2id settings and a
+separate secret-management boundary.
+
+Production must also supply a stable `COOLLAMP_AUTH_CHALLENGE_SECRET` through a
+secret manager so outstanding codes survive a service restart. The loopback
+preview intentionally generates an ephemeral secret when that variable is not
+set.
+
+Apple, Google, and Facebook login routes accept only assertions returned by an
+injected server-side verifier. No provider is configured in this branch, and
+the UI keeps those buttons disabled. Email is the visible account name, while
+the service uses an opaque account ID and each provider's stable subject as the
+durable identities. Provider linking requires an already authenticated account.
 
 References:
 
@@ -129,6 +158,16 @@ credentials into the test report.
 
 Automated development fixtures verify:
 
+- local registration does not retain plaintext passwords or verification
+  codes, and no Home is created until the user explicitly creates one;
+- a second installation sees the same owned/shared Home directory without
+  duplicating a Home, while a revoked per-Home phone grant stays revoked;
+- password reset is enumeration-resistant, single-use, and revokes existing
+  sessions; the password policy accepts long passphrases without composition
+  rules;
+- provider subjects survive email changes, matching email cannot silently link
+  an identity, and provider linking requires an authenticated account;
+
 - owner migration preserves device IDs, Rooms, and group membership;
 - a member recovers one invitation after sign-in, joins once, sees stable
   inventory, changes an effect, and the owner reads the changed state;
@@ -141,6 +180,41 @@ Automated development fixtures verify:
 
 These automated results cover service and app fixtures. Physical lights,
 two phones, offline local control, and away-network control need separate tests.
+
+## Confidential grant relay now defined
+
+The service can now register a recipient installation's public envelope key,
+create one delivery per directly supported lamp, expose that work only to a
+Home owner/admin, and store only the returned opaque envelope. The recipient
+installation is the only installation that can download it. A delivery becomes
+complete only after the app imports the grant into its native vault and obtains
+verified signed state from the lamp. Delivered, expired, and revoked ciphertext
+is removed from the development database.
+
+`DirectHouseholdGrantAdapter` deliberately reuses the existing lamp protocol:
+it reads the current household revision over protected Bluetooth, creates the
+per-phone grant using that exact revision, verifies the returned device and
+phone binding, seals the grant for the invited installation, then adopts it and
+performs the existing authenticated local read on the recipient phone. The
+AlienJoe-shaped service never receives the grant plaintext or lamp secret.
+
+The native envelope contract uses `P256-HKDF-SHA256-A256GCM`:
+
+- each installation owns a non-exportable P-256 key-agreement private key and
+  publishes its 65-byte uncompressed public point as unpadded base64url;
+- the sender creates an ephemeral P-256 key and derives the 32-byte AES key with
+  HKDF-SHA-256 from the ECDH secret, using SHA-256 of the canonical binding as
+  salt and `CoolLamp household grant envelope v1` as HKDF info;
+- AES-256-GCM uses a fresh 12-byte nonce, the canonical binding UTF-8 bytes as
+  additional authenticated data, and appends the 16-byte tag to ciphertext; and
+- the binding fixes Home, delivery, invitation, lamp, recipient installation,
+  lamp phone ID, one-shot lamp request ID, recipient key ID/generation, and
+  expiry. Substitution causes rejection before import.
+
+This branch implements and tests the JavaScript/service boundary only. The
+native key generation, seal/open methods, protected-Bluetooth bridge, and real
+two-phone test remain explicit gates; browser-preview keys are not production
+credentials.
 
 ## Next physical gate
 

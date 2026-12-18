@@ -1,0 +1,108 @@
+const $ = id => document.getElementById(id);
+const text = (id, value) => { $(id).textContent = value || ''; };
+
+export function mountAccountAccess({ client, navigation, providerAuthorization } = {}) {
+  let busy = false, registrationChallenge = '', resetChallenge = '';
+
+  function showPanel(id) {
+    for (const panel of ['account-sign-in', 'account-register', 'account-verify', 'account-reset-request', 'account-reset-complete']) {
+      $(panel).hidden = panel !== id;
+    }
+    text('account-feedback', '');
+  }
+
+  function setBusy(value, message = '') {
+    busy = value;
+    for (const control of $('account-access').querySelectorAll('button,input')) control.disabled = value ||
+      (control.dataset.provider && typeof providerAuthorization !== 'function');
+    text('account-feedback', message);
+  }
+
+  function renderHomes() {
+    const homes = client.session?.homes || [], selector = $('home-selector'), selected = client.homeId;
+    selector.replaceChildren(...homes.map(home => new Option(home.name, home.id)));
+    selector.value = selected || homes[0]?.id || '';
+    selector.hidden = homes.length < 2;
+    $('home-account-empty').hidden = !client.state.signedIn || homes.length > 0;
+    text('settings-account', client.session?.account ? `${client.session.account.displayName} · ${client.session.account.email}` : '');
+  }
+
+  async function action(message, operation, success) {
+    if (busy) return;
+    setBusy(true, message);
+    try { await operation(); renderHomes(); text('account-feedback', success || 'Done.'); }
+    catch (error) { text('account-feedback', error.message || 'That didn’t work.'); }
+    finally { setBusy(false, $('account-feedback').textContent); }
+  }
+
+  async function authenticated(operation) {
+    await operation(); renderHomes(); navigation.show('home');
+  }
+
+  $('account-sign-in-form').onsubmit = event => {
+    event.preventDefault();
+    return action('Signing in…', () => authenticated(() => client.passwordLogin({
+      email: $('account-sign-in-email').value, password: $('account-sign-in-password').value
+    })), 'Signed in.');
+  };
+  $('account-open-register').onclick = () => showPanel('account-register');
+  $('account-open-sign-in').onclick = () => showPanel('account-sign-in');
+  $('account-register-form').onsubmit = event => {
+    event.preventDefault();
+    return action('Sending verification…', async () => {
+      const result = await client.beginRegistration({ email: $('account-register-email').value,
+        password: $('account-register-password').value, displayName: $('account-register-name').value });
+      registrationChallenge = result.challengeId; showPanel('account-verify');
+      text('account-development-code', result.developmentCode ? `Development verification code: ${result.developmentCode}` : 'Check your email for the verification code.');
+    });
+  };
+  $('account-verify-form').onsubmit = event => {
+    event.preventDefault();
+    return action('Verifying account…', () => authenticated(() => client.verifyRegistration(registrationChallenge, $('account-verification-code').value)), 'Account verified.');
+  };
+  $('account-verification-back').onclick = () => showPanel('account-register');
+  $('account-forgot-password').onclick = () => showPanel('account-reset-request');
+  $('account-reset-cancel').onclick = () => showPanel('account-sign-in');
+  $('account-reset-request-form').onsubmit = event => {
+    event.preventDefault();
+    return action('Sending reset instructions…', async () => {
+      const result = await client.beginPasswordReset($('account-reset-email').value);
+      resetChallenge = result.challengeId; showPanel('account-reset-complete');
+      text('account-development-reset', result.developmentCode ? `Development reset code: ${result.developmentCode}` : 'Check your email for reset instructions.');
+    });
+  };
+  $('account-reset-complete-form').onsubmit = event => {
+    event.preventDefault();
+    return action('Resetting password…', async () => {
+      await client.completePasswordReset(resetChallenge, $('account-reset-code').value, $('account-reset-password').value);
+      showPanel('account-sign-in');
+    }, 'Password reset. Sign in with the new password.');
+  };
+  for (const button of $('account-provider-actions').querySelectorAll('[data-provider]')) {
+    button.onclick = () => action(`Opening ${button.textContent}…`, async () => {
+      if (typeof providerAuthorization !== 'function') throw Error('Trusted providers are not connected in this development preview.');
+      const authorization = await providerAuthorization(button.dataset.provider);
+      await authenticated(() => client.providerLogin(button.dataset.provider, authorization));
+    });
+  }
+  $('create-home-form').onsubmit = event => {
+    event.preventDefault();
+    return action('Creating Home…', () => client.createHome($('create-home-name').value), 'Home created.');
+  };
+  $('create-additional-home-form').onsubmit = event => {
+    event.preventDefault();
+    return action('Creating Home…', async () => {
+      await client.createHome($('create-additional-home-name').value);
+      $('create-additional-home-name').value = '';
+      navigation.show('home');
+    }, 'Home created.');
+  };
+  $('home-selector').onchange = event => action('Switching Home…', () => client.selectHome(event.target.value));
+
+  client.subscribe(renderHomes);
+  showPanel('account-sign-in'); renderHomes(); setBusy(false);
+  void client.restore().then(() => {
+    renderHomes(); navigation.show(client.state.signedIn ? 'home' : 'account-access');
+  }).catch(error => { navigation.show('account-access'); text('account-feedback', error.message); });
+  return { showSignedOut() { renderHomes(); showPanel('account-sign-in'); navigation.show('account-access'); } };
+}

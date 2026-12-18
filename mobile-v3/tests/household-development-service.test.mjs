@@ -30,14 +30,14 @@ test('the development service permits loopback browser previews and refuses othe
   await once(server, 'listening');
   const localService = `http://127.0.0.1:${server.address().port}`;
   const localPreview = 'http://localhost:5173';
-  const preflight = await fetch(`${localService}/v1/auth/development-sign-in`, {
+  const preflight = await fetch(`${localService}/v1/auth/register/start`, {
     method: 'OPTIONS', headers: { Origin: localPreview, 'Access-Control-Request-Method': 'POST' }
   });
   assert.equal(preflight.status, 204);
   assert.equal(preflight.headers.get('Access-Control-Allow-Origin'), localPreview);
   assert.equal(preflight.headers.get('Vary'), 'Origin');
 
-  const refused = await fetch(`${localService}/v1/auth/development-sign-in`, {
+  const refused = await fetch(`${localService}/v1/auth/register/start`, {
     method: 'POST', headers: { Origin: 'http://localhost.example.test', 'Content-Type': 'application/json' }, body: '{}'
   });
   assert.equal(refused.status, 403);
