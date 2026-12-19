@@ -296,6 +296,29 @@ test('Home API with an isolated PostgreSQL cluster', async (t) => {
     await get(successful.sessionToken, '/v1/session', 401);
   });
 
+  await t.test('mutual remote logout serializes and revalidates the waiting session', async () => {
+    const data = signup('mutual@example.org');
+    const registration = await start(data);
+    const left = await complete(registration, await code(registration));
+    const right = await login(data);
+    const sessions = (await get(left.sessionToken)).sessions;
+    const attempts = await Promise.all(
+      sessions.map((s: { id: string; current: boolean }) =>
+        api.inject({
+          method: 'POST',
+          url: '/v1/sessions/' + s.id + '/revoke',
+          headers: tokenHeader(s.current ? right.sessionToken : left.sessionToken),
+        }),
+      ),
+    );
+    assert.deepEqual(attempts.map((r: { statusCode: number }) => r.statusCode).sort(), [200, 401]);
+    assert.equal(
+      (await db.query('SELECT 1 FROM sessions WHERE account_id=$1 AND revoked_at IS NULL', [left.account.id]))
+        .rowCount,
+      1,
+    );
+  });
+
   await t.test('session inventory, scoped remote termination, recent sign-in and idle expiry', async () => {
     const data = signup('sessions@example.org');
     const initial = await start(data);

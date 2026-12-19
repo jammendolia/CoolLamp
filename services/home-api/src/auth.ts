@@ -220,6 +220,7 @@ export class Auth {
           [row.account_id, await hashPassword(data.password), row.reset_revision],
         );
         if (!updated.rowCount) return invalidCode();
+        await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 1))', [row.account_id]);
         await db.query('UPDATE sessions SET revoked_at=now() WHERE account_id=$1 AND revoked_at IS NULL', [
           row.account_id,
         ]);

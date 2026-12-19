@@ -3,6 +3,7 @@ const text = (id, value) => { $(id).textContent = value || ''; };
 
 export function mountAccountAccess({ client, navigation, providerAuthorization } = {}) {
   let enrollment = false, busy = false, registrationChallenge = '', resetChallenge = '';
+  if (client.staging) text('account-access-title', 'CoolLamp staging · Test accounts only');
   $('account-provider-actions').hidden = client.live && typeof providerAuthorization !== 'function';
 
   function clearSecrets() {

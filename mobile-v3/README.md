@@ -20,6 +20,8 @@ node mobile/node_modules/vite/bin/vite.js mobile-v3 --config mobile-v3/vite.conf
 
 Native Capacitor builds use `https://api.coollamp.us` for accounts and Home membership. Browser previews use the local development service at `http://127.0.0.1:4317`. The build-time `COOLLAMP_HOUSEHOLD_SERVICE_URL` override supports loopback testing. Leave it unset for live builds. Live and test sign-ins use separate native credential entries. Never enter a real password in the fixture service.
 
+For isolated native acceptance, explicitly build with `COOLLAMP_HOUSEHOLD_SERVICE_URL=https://staging-api.coollamp.us` and a dedicated staging bundle ID. This selects the full protected protocol, shows a staging warning and uses a separate session credential. Provision the staging host, separate database, keys and test mailbox before use. The build override does not provision anything. Never enter production credentials there.
+
 See [Household development handoff](HOUSEHOLD-HANDOFF.md) for the local People & access test service and the boundary between its fixtures and real household control.
 
 ## Native preview and local test inputs

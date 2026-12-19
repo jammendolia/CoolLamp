@@ -222,8 +222,22 @@ test('compiled entry points with authenticated local SMTP', async (t) => {
           (await post('login/password', { ...login, password, ...(await proof('login', login.email)) }))
             .sessionToken,
         );
-        assert.equal(messages.length, 2);
-        assert.equal((await instance.pool.query("SELECT * FROM outbox WHERE topic='auth-mail'")).rowCount, 2);
+        login.installation = device();
+        const next = await post('login/password', {
+          ...login,
+          password,
+          ...(await proof('login', login.email)),
+        });
+        assert.equal(next.sessionToken, undefined);
+        const approvalCode = await receive(2, 'Approve a new CoolLamp phone', next.challengeId);
+        const approved = await post('phone/approve', {
+          challengeId: next.challengeId,
+          code: approvalCode,
+          ...(await proof('enrollment', next.challengeId)),
+        });
+        assert.ok(approved.sessionToken);
+        assert.equal(messages.length, 3);
+        assert.equal((await instance.pool.query("SELECT * FROM outbox WHERE topic='auth-mail'")).rowCount, 3);
       } finally {
         child.kill();
         await closed;

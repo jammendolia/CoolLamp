@@ -21,7 +21,7 @@ function button(label, action, className = 'text-button') {
 export function mountPeopleAccess({ client, directory, navigation, onSignedOut }) {
   let busy = false;
   const notice = $('people-access').querySelector?.('.development-notice');
-  if (notice && client.live) notice.textContent = 'Live account · Lamp sharing is not available yet.';
+  if (notice && client.live) notice.textContent = client.staging ? 'Staging · Test accounts only' : 'Live account · Lamp sharing is not available yet.';
 
   if (client.live) text('invite-scope', 'The invitation will appear in the recipient’s CoolLamp account for seven days. No email will be sent.');
   function setBusy(value, message = '') {

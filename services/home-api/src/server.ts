@@ -98,9 +98,20 @@ export async function createServer(
     return opaque.parse((req.params as Record<string, string>)[name]);
   }
   api.get('/v1/session', secured(homes.session));
-  api.post(
-    '/v1/sessions/:id/revoke',
-    secured(async (db, v, r) => {
+  api.post('/v1/sessions/:id/revoke', (r) =>
+    transact(pool, async (db) => {
+      // All multi-session writes serialize by account before taking session row
+      // locks. Authenticate again after waiting for a competing termination.
+      const header = r.headers.authorization;
+      if (header && /^Bearer [0-9a-f]{64}$/.test(header)) {
+        await db.query(
+          `SELECT pg_advisory_xact_lock(hashtextextended(id,1)) FROM accounts WHERE id=(
+          SELECT account_id FROM sessions WHERE digest=$1 AND revoked_at IS NULL AND expires_at>now()
+        )`,
+          [digest(header.slice(7))],
+        );
+      }
+      const v = await authenticate(db, header);
       requireRecent(v);
       const target = param(r, 'id');
       if (target === v.sessionId) throw new Problem(409, 'current-session', 'Use Sign out on this phone.');

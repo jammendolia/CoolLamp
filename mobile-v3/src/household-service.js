@@ -1,4 +1,4 @@
-import { liveHomeApi } from './home-api-endpoint.js';
+import { liveHomeApi, stagingHomeApi } from './home-api-endpoint.js';
 
 const OPAQUE_ID = /^(?!0{32}$)[a-f0-9]{32}$/;
 
@@ -38,7 +38,8 @@ export class PreviewInstallationIdentity {
 export class HouseholdSessionStore {
   constructor({ credential, isNative, storage = globalThis.localStorage, baseUrl } = {}) {
     Object.assign(this, { credential, isNative, storage });
-    this.id = baseUrl === liveHomeApi ? 'coollamp-live-home-session-v1' : 'coollamp-home-service-session-v1';
+    this.id = baseUrl === liveHomeApi ? 'coollamp-live-home-session-v1'
+      : baseUrl === stagingHomeApi ? 'coollamp-staging-home-session-v1' : 'coollamp-home-service-session-v1';
   }
   async read() {
     if (this.isNative) return (await this.credential({ id: this.id }))?.value || '';
@@ -54,7 +55,8 @@ export class HouseholdSessionStore {
 export class HouseholdServiceClient {
   constructor({ baseUrl, fetch: request = globalThis.fetch?.bind(globalThis), identity, sessions, protectedApi = baseUrl === liveHomeApi, storage = globalThis.localStorage } = {}) {
     this.baseUrl = String(baseUrl || '').replace(/\/$/, '');
-    this.live = this.baseUrl === liveHomeApi;
+    this.live = [liveHomeApi, stagingHomeApi].includes(this.baseUrl);
+    this.staging = this.baseUrl === stagingHomeApi;
     this.protectedApi = this.live || protectedApi;
     this.storage = storage;
     this.pending = null;
@@ -87,6 +89,18 @@ export class HouseholdServiceClient {
     if (response.status === 429) throw failure('Too many requests. Wait a minute and try again.', { status: 429 });
     let result;
     try { result = await response.json(); } catch { throw failure('The household service returned an unreadable response.'); }
+    if (response.status === 403 && result.code === 'permission-denied' && token && token === this.token &&
+        this.session && path.startsWith('/v1/homes/')) {
+      // Do not keep an unauthorized Home visible during a failed refresh.
+      const deniedId = path.split('/')[3];
+      if (this.view?.home.id === deniedId) this.view = null;
+      this.session = { ...this.session, homes: this.session.homes.filter(home => home.id !== deniedId) };
+      this.publish();
+      try {
+        const directory = await this.request('/v1/session', { token });
+        if (token === this.token) { this.session = directory; this.publish(); }
+      } catch { /* Keep the denied view cleared even when the directory is offline. */ }
+    }
     if (!response.ok) throw failure(result.message || 'The household service rejected the request.', { code: result.code, status: response.status });
     return result;
   }
@@ -199,7 +213,7 @@ export class HouseholdServiceClient {
 
   get pendingKey() {
     return this.protectedApi && this.session
-      ? `coollamp.pending.v1.${this.session.account.id}.${this.session.installationId}` : '';
+      ? `coollamp.pending.v1.${this.staging ? 'stage' : 'live'}.${this.session.account.id}.${this.session.installationId}` : '';
   }
   get pendingChange() {
     const key = this.pendingKey;

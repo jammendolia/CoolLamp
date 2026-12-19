@@ -20,6 +20,12 @@ probe("/v1/session",405,method="POST")
 probe("/v1/auth/register/start",204,method="OPTIONS",extra={"Access-Control-Request-Method":"POST","Access-Control-Request-Headers":"content-type,authorization"})
 probe("/v1/auth/login/password",400,"POST","{}")
 probe("/v1/auth/register/start",413,"POST"," "*17000)
+for route in ["/v1/auth/phone/challenge","/v1/auth/phone/approve"]:
+    probe(route,400,"POST","{}",ip="192.0.2.52")
+item="a"*32
+for route in [f"/v1/sessions/{item}/revoke",f"/v1/requests/{item}/resolve",
+              f"/v1/homes/{item}/invitations/{item}/cancel"]:
+    probe(route,401,"POST","{}")
 probe("/metrics",404)
 probe("/v1/auth/development-sign-in",404,"POST","{}")
 probe("/v1/homes/"+("a"*32),401)

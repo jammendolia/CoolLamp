@@ -14,6 +14,8 @@ The origin accepts the original HTTPS scheme and client IP supplied by the local
 
 The phone-proof release requires a matching app, gateway and database. Existing sessions are retired, verified account and Home records stay in place, and existing installations require mailbox approval once. Stage a backup and test restore first. Pause ingress and stop the old API and mail worker before applying migration 003 under the schema owner. Apply `runtime-grants.sql` with psql using `-v ON_ERROR_STOP=1 -v runtime_role=coollamp_runtime` as owner. Verify role separation and a non-writable search path. The file grants required table rights and does not revoke pre-existing excess grants.
 
+For an isolated native staging deployment use a dedicated hostname `staging-api.coollamp.us` with its own TLS route, database, tunnel and delivery sandbox. Replace the production hostname in the staging Nginx site and the staging check script. Keep the production configuration unchanged. The origin script must run only against a dedicated test stack with its own rate budgets.
+
 Check routes, enrollment, session removal, invitation cancellation and request resolution in staging. Scheme, host, CORS and mail throttles must remain in place. After migration, keep pre-proof binaries offline. Prefer a forward fix. Any restore must be isolated with outbound mail disabled until revocations, password revisions and pending jobs are reconciled. Never restore an earlier session to active use.
 
 ## Rollback
