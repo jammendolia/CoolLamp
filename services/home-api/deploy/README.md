@@ -1,0 +1,15 @@
+# CoolLamp Home API ingress
+
+The dedicated `coollamp-home-api` connector runs inside the Ubuntu guest. It uses outbound HTTP/2 to Cloudflare. The Windows host's existing connectors are independent. Route only `api.coollamp.us` to `http://127.0.0.1:4320` with the original Host header. Leave the path empty so Nginx can match exact routes. Never route to the Fastify listener directly.
+
+- `/etc/nginx/conf.d/coollamp.conf` is the only enabled Nginx site. Disable the distribution's default site before starting Nginx. Run `sudo nginx -t` before reloading. Keep all listeners on loopback.
+- `/etc/systemd/system/coollamp-tunnel.service` reads the tunnel-specific credential via systemd. Provision `/etc/coollamp/tunnel` through `systemd-creds encrypt --with-key=host --name=tunnel - /etc/coollamp/tunnel` from secure stdin. Keep the token outside command lines, backups and source control. On a replacement VM re-enroll a connector.
+- Check connector readiness with `curl -fsS http://127.0.0.1:49312/ready` inside the VM. Verify the server separately using `curl -fsS http://127.0.0.1:4319/health`.
+- Run `check-origin.py` with Python 3 inside the VM before publication. It uses reserved test addresses to exercise request validation and throttling. Allow two minutes between runs for the mail limit to drain.
+- After publication run `node mobile-v3/checks/public-home-api.mjs` from the repository root. This probes TLS and the two Capacitor origins using the app client. It does not log in, issue a code or access household records.
+
+The origin accepts the original HTTPS scheme and client IP supplied by the local tunnel. CORS is limited to Capacitor's iOS and Android origins. Other clients can omit Origin, so the server must authenticate every protected operation independently. The API uses bearer tokens and does not rely on cookies. New registrations and password resets are public, rate-limited operations. Email codes still require the originating challenge ID. Provider, development, migration, device, metrics and debug routes are excluded.
+
+## Rollback
+
+Stop the dedicated connector with `sudo systemctl stop coollamp-tunnel` to isolate the gateway. For a permanent rollback remove only the matching published application route and its DNS record in Cloudflare. The API, existing data, backups, Resend DNS and unrelated tunnels can remain in place. Recheck the exact route list after each server change.

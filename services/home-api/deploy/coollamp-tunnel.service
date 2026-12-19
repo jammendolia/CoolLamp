@@ -1,0 +1,21 @@
+[Unit]
+Description=CoolLamp outbound Cloudflare Tunnel
+Wants=network-online.target coollamp.service nginx.service
+After=network-online.target coollamp.service nginx.service
+
+[Service]
+DynamicUser=yes
+LoadCredentialEncrypted=tunnel:/etc/coollamp/tunnel
+ExecStart=/usr/local/bin/cloudflared --no-autoupdate tunnel --protocol http2 --metrics 127.0.0.1:49312 run --token-file ${CREDENTIALS_DIRECTORY}/tunnel
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+ProtectHome=true
+ProtectSystem=strict
+PrivateDevices=true
+PrivateTmp=true
+CapabilityBoundingSet=
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
