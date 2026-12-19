@@ -76,7 +76,7 @@ const devices = mountDevices({
   group: { open: openGroup }
 });
 const accountAccess = mountAccountAccess({ client: household, navigation: devices });
-mountPeopleAccess({ client: household, directory, navigation: devices, onSignedOut: () => accountAccess.showSignedOut() });
+mountPeopleAccess({ client: household, directory, navigation: devices, onSignedOut: message => accountAccess.showSignedOut(message) });
 const updateManager = new UpdateManager({
   directory, transport: new UpdateTransport({ http: CapacitorHttp, credential, factoryPassword: defaultPassword,
     privateRelease: isNative ? __COOLLAMP_PREVIEW_PRIVATE_UPDATE__ : null,

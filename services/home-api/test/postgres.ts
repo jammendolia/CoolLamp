@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { Pool } from 'pg';
@@ -13,6 +13,23 @@ export async function freePort() {
   await new Promise<void>((ok) => socket.close(() => ok()));
   if (!address || typeof address === 'string') throw Error('No test port.');
   return address.port;
+}
+
+// Run the HTTP layer with the deployment grants. Only fixture setup and
+// deliberate clock adjustments use the isolated cluster's bootstrap role.
+export async function runtimePool(instance: { pool: Pool; url: string }) {
+  const password = randomBytes(32).toString('hex');
+  await instance.pool.query(
+    "CREATE ROLE test_runtime LOGIN PASSWORD '" + password + "' NOSUPERUSER NOCREATEDB NOCREATEROLE",
+  );
+  await instance.pool.query('ALTER ROLE test_runtime SET search_path=public');
+  await instance.pool.query('REVOKE CREATE ON SCHEMA public FROM PUBLIC');
+  const grants = readFileSync(resolve('deploy/runtime-grants.sql'), 'utf8');
+  await instance.pool.query(grants.replaceAll(':"runtime_role"', 'test_runtime'));
+  const url = new URL(instance.url);
+  url.username = 'test_runtime';
+  url.password = password;
+  return new Pool(databaseConfig(url.href));
 }
 
 // Always start an isolated cluster. Never use an existing DATABASE_URL or PGDATA.

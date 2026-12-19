@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value || ''; };
 
 export function mountAccountAccess({ client, navigation, providerAuthorization } = {}) {
-  let busy = false, registrationChallenge = '', resetChallenge = '';
+  let enrollment = false, busy = false, registrationChallenge = '', resetChallenge = '';
   $('account-provider-actions').hidden = client.live && typeof providerAuthorization !== 'function';
 
   function clearSecrets() {
@@ -25,6 +25,10 @@ export function mountAccountAccess({ client, navigation, providerAuthorization }
   }
 
   function renderHomes() {
+    $('check-home-change').hidden = !client.pendingChange;
+    if (!client.state.signedIn) {
+      text('home-change-feedback', ''); text('settings-change-feedback', '');
+    }
     const homes = client.session?.homes || [], selector = $('home-selector'), selected = client.homeId;
     selector.replaceChildren(...homes.map(home => new Option(home.name, home.id)));
     selector.value = selected || homes[0]?.id || '';
@@ -36,20 +40,40 @@ export function mountAccountAccess({ client, navigation, providerAuthorization }
   async function action(message, operation, success) {
     if (busy) return;
     setBusy(true, message);
-    try { await operation(); renderHomes(); text('account-feedback', success || 'Done.'); }
-    catch (error) { text('account-feedback', error.message || 'That didn’t work.'); }
+    try {
+      await operation(); renderHomes(); text('account-feedback', success ?? '');
+      if (!client.pendingChange && success === 'Home created.') {
+        text('home-change-feedback', success); text('settings-change-feedback', '');
+      }
+    }
+    catch (error) {
+      const message = error.message || 'That didn’t work.';
+      text('account-feedback', message);
+      if (client.state.signedIn) {
+        text('home-change-feedback', message);
+        text('settings-change-feedback', message + (client.pendingChange ? ' Go to Home to check it.' : ''));
+      }
+    }
     finally { setBusy(false, $('account-feedback').textContent); }
   }
 
   async function authenticated(operation) {
-    await operation(); clearSecrets(); renderHomes(); navigation.show('home');
+    const result = await operation();
+    clearSecrets();
+    if (result?.approvalRequired) {
+      enrollment = true; registrationChallenge = result.challengeId;
+      showPanel('account-verify'); text('verification-title', 'Approve this phone');
+      text('account-development-code', 'Enter the email code to give this phone access to your Homes.');
+      return;
+    }
+    enrollment = false; renderHomes(); navigation.show('home');
   }
 
   $('account-sign-in-form').onsubmit = event => {
     event.preventDefault();
     return action('Signing in…', () => authenticated(() => client.passwordLogin({
       email: $('account-sign-in-email').value, password: $('account-sign-in-password').value
-    })), 'Signed in.');
+    })), '');
   };
   $('account-open-register').onclick = () => showPanel('account-register');
   $('account-open-sign-in').onclick = () => showPanel('account-sign-in');
@@ -58,15 +82,15 @@ export function mountAccountAccess({ client, navigation, providerAuthorization }
     return action('Sending verification…', async () => {
       const result = await client.beginRegistration({ email: $('account-register-email').value,
         password: $('account-register-password').value, displayName: $('account-register-name').value });
-      clearSecrets(); registrationChallenge = result.challengeId; showPanel('account-verify');
+      clearSecrets(); enrollment = false; text('verification-title', 'Verify your email'); registrationChallenge = result.challengeId; showPanel('account-verify');
       text('account-development-code', result.developmentCode ? `Development verification code: ${result.developmentCode}` : 'Check your email for the verification code.');
     });
   };
   $('account-verify-form').onsubmit = event => {
     event.preventDefault();
-    return action('Verifying account…', () => authenticated(() => client.verifyRegistration(registrationChallenge, $('account-verification-code').value)), 'Account verified.');
+    return action('Verifying account…', () => authenticated(() => client.verifyRegistration(registrationChallenge, $('account-verification-code').value, enrollment)), 'Account verified.');
   };
-  $('account-verification-back').onclick = () => showPanel('account-register');
+  $('account-verification-back').onclick = () => { clearSecrets(); showPanel(enrollment ? 'account-sign-in' : 'account-register'); };
   $('account-forgot-password').onclick = () => showPanel('account-reset-request');
   $('account-reset-cancel').onclick = () => showPanel('account-sign-in');
   $('account-reset-request-form').onsubmit = event => {
@@ -93,6 +117,12 @@ export function mountAccountAccess({ client, navigation, providerAuthorization }
       await authenticated(() => client.providerLogin(button.dataset.provider, authorization));
     });
   }
+  $('check-home-change').onclick = () => action('Checking…', async () => {
+    const status = await client.resolveChange();
+    text('home-change-feedback', status === 'applied' ? 'Change confirmed. Home information refreshed.'
+      : status === 'not-applied' ? 'The change was not applied. You can try again.' : 'Your access has changed. Homes refreshed.');
+    text('settings-change-feedback', '');
+  });
   $('create-home-form').onsubmit = event => {
     event.preventDefault();
     return action('Creating Home…', () => client.createHome($('create-home-name').value), 'Home created.');
@@ -107,10 +137,21 @@ export function mountAccountAccess({ client, navigation, providerAuthorization }
   };
   $('home-selector').onchange = event => action('Switching Home…', () => client.selectHome(event.target.value));
 
-  client.subscribe(renderHomes);
+  let wasSignedIn = false;
+  client.subscribe(() => {
+    renderHomes();
+    if (wasSignedIn && !client.state.signedIn) {
+      clearSecrets(); showPanel('account-sign-in'); navigation.show('account-access');
+      text('account-feedback', 'Sign in again to continue.');
+    }
+    wasSignedIn = client.state.signedIn;
+  });
   showPanel('account-sign-in'); renderHomes(); setBusy(false);
   void client.restore().then(() => {
     renderHomes(); navigation.show(client.state.signedIn ? 'home' : 'account-access');
   }).catch(error => { navigation.show('account-access'); text('account-feedback', error.message); });
-  return { showSignedOut() { renderHomes(); showPanel('account-sign-in'); navigation.show('account-access'); } };
+  return { showSignedOut(message) {
+    clearSecrets(); renderHomes(); showPanel('account-sign-in'); navigation.show('account-access');
+    text('account-feedback', message);
+  } };
 }

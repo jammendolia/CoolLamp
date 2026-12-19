@@ -3,8 +3,20 @@ import { hash, verify } from '@node-rs/argon2';
 import type { Pool, PoolClient } from 'pg';
 import { z } from 'zod';
 import { transact } from './db.js';
-import { audit, digest, email, id, label, opaque, phone, Problem, type Account, type Phone } from './model.js';
+import {
+  audit,
+  digest,
+  email,
+  id,
+  label,
+  opaque,
+  phone,
+  Problem,
+  type Account,
+  type Phone,
+} from './model.js';
 import { verificationCode, type Purpose } from './mail.js';
+import { prove, phoneProof } from './phone-proof.js';
 import { grantActiveHomes } from './homes.js';
 
 const password = z
@@ -18,6 +30,7 @@ const password = z
   );
 const pending = z.strictObject({ displayName: label, passwordHash: z.string(), installation: phone });
 const challenge = z.strictObject({ challengeId: opaque, code: z.string().regex(/^\d{8}$/) });
+const approval = challenge.extend({ installation: phone, proof: phoneProof });
 const provider = z.enum(['apple', 'google', 'facebook']);
 export interface ProviderVerifier {
   verify(name: z.infer<typeof provider>, authorization: unknown): Promise<unknown>;
@@ -42,11 +55,20 @@ async function createAccount(db: PoolClient, address: string, name: string) {
   return account;
 }
 
+async function knownPhone(db: PoolClient, account: string, p: Phone) {
+  const match = await db.query(
+    `SELECT 1 FROM installations WHERE id=$1 AND account_id=$2 AND key_id=$3
+       AND generation=$4 AND thumbprint=$5 AND verified_at IS NOT NULL`,
+    [p.id, account, p.credentialKeyId, p.credentialGeneration, p.publicKeyThumbprint],
+  );
+  return Boolean(match.rowCount);
+}
+
 async function issue(db: PoolClient, account: Account, installation: Phone) {
   const p = installation;
   const saved = await db.query(
-    `INSERT INTO installations(id,account_id,key_id,generation,thumbprint,display_name) VALUES ($1,$2,$3,$4,$5,$6)
-     ON CONFLICT (id) DO UPDATE SET display_name=excluded.display_name
+    `INSERT INTO installations(id,account_id,key_id,generation,thumbprint,display_name,verified_at) VALUES ($1,$2,$3,$4,$5,$6,now())
+     ON CONFLICT (id) DO UPDATE SET display_name=excluded.display_name,verified_at=now()
      WHERE installations.account_id=excluded.account_id AND installations.key_id=excluded.key_id
        AND installations.generation=excluded.generation AND installations.thumbprint=excluded.thumbprint`,
     [p.id, account.id, p.credentialKeyId, p.credentialGeneration, p.publicKeyThumbprint, p.displayName],
@@ -59,10 +81,11 @@ async function issue(db: PoolClient, account: Account, installation: Phone) {
     );
   await grantActiveHomes(db, account.id, p.id);
   const sessionToken = randomBytes(32).toString('hex');
-  await db.query('INSERT INTO sessions(digest,account_id,installation_id) VALUES ($1,$2,$3)', [
+  await db.query('INSERT INTO sessions(digest,account_id,installation_id,public_id) VALUES ($1,$2,$3,$4)', [
     digest(sessionToken),
     account.id,
     p.id,
+    id(),
   ]);
   await audit(db, 'session.created', account.id, undefined, p.id);
   return { version: 1, sessionToken, account: { ...account, verified: true }, installationId: p.id };
@@ -76,9 +99,9 @@ export class Auth {
     private providers?: ProviderVerifier,
   ) {}
 
-  private async limit(action: string, value: string) {
+  private async limit(action: string, value: string, db: Pool | PoolClient = this.pool) {
     const bucket = digest(action + ':' + value);
-    const result = await this.pool.query(
+    const result = await db.query(
       `INSERT INTO auth_limits AS l VALUES ($1,1,now()+interval '15 minutes')
        ON CONFLICT (bucket) DO UPDATE SET
          attempts=CASE WHEN l.until_at<=now() THEN 1 ELSE l.attempts+1 END,
@@ -90,7 +113,7 @@ export class Auth {
     return bucket;
   }
 
-  async start(purpose: Purpose, body: unknown) {
+  async start(purpose: Exclude<Purpose, 'enrollment'>, body: unknown) {
     if (!this.mailEnabled) throw new Problem(503, 'mail-unavailable', 'Email delivery is unavailable.');
     const registrationInput = z.strictObject({ email, password, displayName: label, installation: phone });
     const signup = purpose === 'registration' ? registrationInput.parse(body) : null;
@@ -130,7 +153,10 @@ export class Auth {
   }
 
   async complete(purpose: Purpose, body: unknown) {
-    const data = purpose === 'registration' ? challenge.parse(body) : challenge.extend({ password }).parse(body);
+    const data = purpose === 'reset' ? challenge.extend({ password }).parse(body) : approval.parse(body);
+    if (purpose !== 'reset' && 'proof' in data) {
+      await prove(this.pool, purpose, data.challengeId, data.installation, data.proof);
+    }
     const { challengeId, code } = data;
     // Return validation failures so attempts and single-use state commit even on a rejected code.
     const result = await transact(this.pool, async (db) => {
@@ -156,7 +182,22 @@ export class Auth {
         [challengeId, spent],
       );
       if (!valid) return invalidCode();
-      if (purpose === 'registration') {
+      if (purpose !== 'reset') {
+        if (!('installation' in data)) return invalidCode();
+        const expected = phone.parse((row.pending as { installation: Phone }).installation);
+        if (JSON.stringify(expected) !== JSON.stringify(data.installation)) return invalidCode();
+        if (purpose === 'enrollment') {
+          const account = (
+            await db.query<Account>(
+              `SELECT a.id,a.email,a.display_name AS "displayName",a.verified_at AS "createdAt"
+             FROM accounts a JOIN identities i ON i.account_id=a.id
+             WHERE a.id=$1 AND i.provider='password' AND i.password_revision=$2 FOR SHARE OF i`,
+              [row.account_id, row.reset_revision],
+            )
+          ).rows[0];
+          if (!account) return invalidCode();
+          return issue(db, account, expected);
+        }
         if (row.account_id) return duplicate();
         const p = pending.parse(row.pending);
         let account: Account;
@@ -191,7 +232,10 @@ export class Auth {
   }
 
   async login(body: unknown) {
-    const input = z.strictObject({ email, password: z.string().max(256), installation: phone }).parse(body);
+    const input = z
+      .strictObject({ email, password: z.string().max(256), installation: phone, proof: phoneProof })
+      .parse(body);
+    await prove(this.pool, 'login', input.email, input.installation, input.proof);
     const bucket = await this.limit('login', input.email);
     const row = (
       await this.pool.query<Account & { password_hash: string }>(
@@ -209,20 +253,49 @@ export class Auth {
     return transact(this.pool, async (db) => {
       // Fence an in-flight password reset before minting a session.
       const current = await db.query(
-        `SELECT 1 FROM identities WHERE account_id=$1 AND provider='password'
+        `SELECT password_revision FROM identities WHERE account_id=$1 AND provider='password'
         AND password_hash=$2 FOR SHARE`,
         [row.id, row.password_hash],
       );
       if (!current.rowCount) throw denied;
+      if (!(await knownPhone(db, row.id, input.installation))) {
+        if (!this.mailEnabled) throw new Problem(503, 'mail-unavailable', 'Phone approval requires email.');
+        // The login budget is only reset on an established phone. Apply a separate
+        // email budget within the same transaction to bound pending approvals.
+        await this.limit('enrollment', input.email, db);
+        const challengeId = id();
+        await db.query(
+          `INSERT INTO challenges(id,purpose,email,account_id,reset_revision,pending)
+           VALUES ($1,'enrollment',$2,$3,$4,$5)`,
+          [
+            challengeId,
+            input.email,
+            row.id,
+            current.rows[0].password_revision,
+            { installation: input.installation },
+          ],
+        );
+        await db.query("INSERT INTO outbox(topic,challenge_id) VALUES ('auth-mail',$1)", [challengeId]);
+        return { version: 1, approvalRequired: true, challengeId };
+      }
       await db.query('DELETE FROM auth_limits WHERE bucket=$1', [bucket]);
-      const { id, email, displayName, createdAt } = row;
-      return issue(db, { id, email, displayName, createdAt }, input.installation);
+      const { id: accountId, email, displayName, createdAt } = row;
+      return issue(db, { id: accountId, email, displayName, createdAt }, input.installation);
     });
   }
 
   async providerLogin(body: unknown) {
-    const input = z.strictObject({ provider, authorization: z.unknown(), installation: phone }).parse(body);
+    const request = z
+      .strictObject({
+        provider,
+        authorization: z.unknown(),
+        installation: phone,
+        proof: phoneProof.optional(),
+      })
+      .parse(body);
     if (!this.providers) throw new Problem(503, 'provider-unavailable', 'This provider is unavailable.');
+    const input = { ...request, proof: phoneProof.parse(request.proof) };
+    await prove(this.pool, 'provider', input.provider, input.installation, input.proof);
     const verified = z
       .object({
         provider: z.literal(input.provider),
@@ -235,7 +308,8 @@ export class Auth {
         displayName: label,
       })
       .safeParse(await this.providers.verify(input.provider, input.authorization));
-    if (!verified.success) throw new Problem(401, 'provider-invalid', 'Could not verify the provider identity.');
+    if (!verified.success)
+      throw new Problem(401, 'provider-invalid', 'Could not verify the provider identity.');
     const identity = verified.data;
     return transact(this.pool, async (db) => {
       const existing = (
@@ -245,7 +319,11 @@ export class Auth {
           [identity.provider, identity.subject],
         )
       ).rows[0];
-      if (existing) return issue(db, existing, input.installation);
+      if (existing) {
+        if (!(await knownPhone(db, existing.id, input.installation)))
+          throw new Problem(403, 'approval-required', 'Provider phone enrollment is not available.');
+        return issue(db, existing, input.installation);
+      }
       if ((await db.query('SELECT 1 FROM accounts WHERE email=$1', [identity.email])).rowCount)
         throw new Problem(409, 'account-link-required', 'Sign in to the existing account before linking.');
       const account = await createAccount(db, identity.email, identity.displayName);

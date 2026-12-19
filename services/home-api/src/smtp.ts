@@ -9,8 +9,17 @@ type Message = Parameters<Mailer['send']>[0];
 function content({ purpose, code, expiresAt }: Message) {
   if (!/^\d{8}$/.test(code)) throw Error('Invalid verification code.');
   const registration = purpose === 'registration';
-  const subject = registration ? 'Verify your CoolLamp email' : 'Reset your CoolLamp password';
-  const action = registration ? 'finish creating your account' : 'choose a new password';
+  const enrollment = purpose === 'enrollment';
+  const subject = enrollment
+    ? 'Approve a new CoolLamp phone'
+    : registration
+      ? 'Verify your CoolLamp email'
+      : 'Reset your CoolLamp password';
+  const action = enrollment
+    ? 'approve this phone for your Homes'
+    : registration
+      ? 'finish creating your account'
+      : 'choose a new password';
   const instruction = 'Enter this code in the CoolLamp app to ' + action + '.';
   const expiry = 'This code expires at ' + expiresAt.toUTCString() + '.';
   const safety = 'Keep this code private. If you did not request it, you can ignore this email.';

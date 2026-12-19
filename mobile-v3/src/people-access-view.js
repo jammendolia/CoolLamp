@@ -23,6 +23,7 @@ export function mountPeopleAccess({ client, directory, navigation, onSignedOut }
   const notice = $('people-access').querySelector?.('.development-notice');
   if (notice && client.live) notice.textContent = 'Live account · Lamp sharing is not available yet.';
 
+  if (client.live) text('invite-scope', 'The invitation will appear in the recipient’s CoolLamp account for seven days. No email will be sent.');
   function setBusy(value, message = '') {
     busy = value;
     for (const control of $('people-access').querySelectorAll('button,input')) control.disabled = value;
@@ -51,6 +52,19 @@ export function mountPeopleAccess({ client, directory, navigation, onSignedOut }
 
   function renderPeople() {
     const { session, view, signedIn } = client.state;
+    const sessions = session?.sessions || [];
+    $('active-sessions').hidden = !sessions.length;
+    $('session-list').replaceChildren(...sessions.map(entry => {
+      const row = document.createElement('li');
+      const label = entry.displayName + ' · ' + new Date(entry.issuedAt).toLocaleString();
+      row.textContent = label + (entry.current ? ' · Current session' : '');
+      if (!entry.current) row.append(button('End session', () => {
+        if (confirm('End the session for ' + label + '?')) {
+          return action('Ending session…', () => client.endSession(entry.id), 'Session ended.');
+        }
+      }));
+      return row;
+    }));
     $('people-signed-in').hidden = !signedIn;
     $('people-home-content').hidden = !view;
     $('people-no-home').hidden = !signedIn || Boolean(view) || Boolean(session?.pendingInvitations?.length);
@@ -94,7 +108,13 @@ export function mountPeopleAccess({ client, directory, navigation, onSignedOut }
 
     $('people-invitation-list').replaceChildren(...(view?.invitations || []).map(invitation => {
       const row = document.createElement('li');
-      row.textContent = `${invitation.displayName} · Invitation sent · Expires ${new Date(invitation.expiresAt).toLocaleDateString()}`;
+      const recipient = [invitation.displayName, invitation.recipientHint].filter(Boolean).join(' · ');
+      row.textContent = recipient + ' · Expires ' + new Date(invitation.expiresAt).toLocaleDateString();
+      if (client.protectedApi) row.append(button('Cancel invitation', () => {
+        if (confirm('Cancel the invitation for ' + recipient + '?')) {
+          return action('Cancelling…', () => client.cancelInvite(invitation.id), 'Invitation cancelled.');
+        }
+      }));
       return row;
     }));
     $('people-invitations').hidden = !view?.invitations.length;
@@ -105,7 +125,7 @@ export function mountPeopleAccess({ client, directory, navigation, onSignedOut }
     if (busy) return;
     setBusy(true, message);
     try { await operation(); renderPeople(); text('people-feedback', success || 'Done.'); }
-    catch (error) { text('people-feedback', error.message || 'That didn’t work.'); }
+    catch (error) { text('people-feedback', (error.message || 'That didn’t work.') + (client.pendingChange ? ' Go to Home to check the pending change.' : '')); }
     finally { setBusy(false, $('people-feedback').textContent); }
   }
 
@@ -123,12 +143,28 @@ export function mountPeopleAccess({ client, directory, navigation, onSignedOut }
 
   $('open-settings').onclick = () => navigation.show('settings');
   $('settings-home').onclick = () => navigation.show('home');
-  $('open-people-access').onclick = () => { navigation.show('people-access'); renderPeople(); };
+  const reload = () => action('Refreshing access…', () => client.refresh(), 'Access refreshed.');
+  $('refresh-people').onclick = reload;
+  $('open-people-access').onclick = () => {
+    navigation.show('people-access'); renderPeople();
+    if (client.protectedApi && client.state.signedIn) return reload();
+  };
   $('people-settings').onclick = () => navigation.show('settings');
-  $('people-sign-out').onclick = () => action('Signing out…', async () => { await client.signOut(); onSignedOut?.(); }, 'Signed out.');
+  $('people-sign-out').onclick = () => action('Signing out…', async () => {
+    let message;
+    try {
+      const { confirmed } = await client.signOut();
+      message = confirmed ? 'Signed out.' : 'Signed out on this phone. Server sign-out is unconfirmed. Sign in and check Signed-in sessions under People & access.';
+    } catch {
+      message = 'Could not confirm that the saved sign-in was cleared. Check your sessions before leaving this phone.';
+    }
+    if (!client.state.signedIn) onSignedOut?.(message);
+  }, '');
   $('invite-form').onsubmit = event => {
     event.preventDefault();
-    return action('Sending invitation…', () => client.invite($('invite-email').value, $('invite-name').value), 'Invitation sent.');
+    const recipient = $('invite-email').value.trim();
+    if (client.protectedApi && !confirm('Invite ' + recipient + ' to ' + client.view.home.name + '?')) return;
+    return action('Creating invitation…', () => client.invite(recipient, $('invite-name').value), 'Invitation available in their CoolLamp account.');
   };
   $('connect-current-home').onclick = () => {
     const payload = existingHomePayload(directory.rows);

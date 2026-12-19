@@ -11,7 +11,7 @@ import { generate } from 'selfsigned';
 import { SMTPServer } from 'smtp-server';
 import { smtpSettings } from '../src/config.js';
 import { schema } from '../src/db.js';
-import { id } from '../src/model.js';
+import { device, signPhone } from './phone.js';
 import { cluster, freePort } from './postgres.js';
 
 const base = {
@@ -116,17 +116,24 @@ test('compiled entry points with authenticated local SMTP', async (t) => {
   };
   const env = await local('starttls');
   const check = (env: NodeJS.ProcessEnv) =>
-    promisify(execFile)(process.execPath, ['dist/src/check-smtp.js'], { env, windowsHide: true, timeout: 12000 });
+    promisify(execFile)(process.execPath, ['dist/src/check-smtp.js'], {
+      env,
+      windowsHide: true,
+      timeout: 12000,
+    });
 
-  await t.test('requires TLS, a trusted certificate and a valid login, verifies without sending', async () => {
-    await assert.rejects(check({ ...env, NODE_EXTRA_CA_CERTS: undefined }));
-    await assert.rejects(check(await local('plain')));
-    assert.equal(authAttempts, 0);
-    await assert.rejects(check({ ...env, COOLLAMP_SMTP_PASSWORD: 'incorrect' }));
-    await check(env);
-    await check(await local('implicit'));
-    assert.equal(messages.length, 0);
-  });
+  await t.test(
+    'requires TLS, a trusted certificate and a valid login, verifies without sending',
+    async () => {
+      await assert.rejects(check({ ...env, NODE_EXTRA_CA_CERTS: undefined }));
+      await assert.rejects(check(await local('plain')));
+      assert.equal(authAttempts, 0);
+      await assert.rejects(check({ ...env, COOLLAMP_SMTP_PASSWORD: 'incorrect' }));
+      await check(env);
+      await check(await local('implicit'));
+      assert.equal(messages.length, 0);
+    },
+  );
 
   await t.test('codes delivered through SMTP verify a new account and reset its password', async () => {
     const instance = await cluster();
@@ -180,18 +187,25 @@ test('compiled entry points with authenticated local SMTP', async (t) => {
         const login = {
           email: 'user@example.org',
           password: 'this is a test password',
-          installation: {
-            id: id(),
-            credentialKeyId: id(),
-            publicKeyThumbprint: id() + id(),
-            credentialGeneration: 1,
-            displayName: 'Phone',
-          },
+          installation: device(),
         };
+        async function proof(purpose: string, subject: string) {
+          const installation = login.installation;
+          const { nonce } = (await post('phone/challenge', {
+            purpose,
+            subject,
+            installation,
+          })) as unknown as { nonce: string };
+          return { installation, proof: { nonce, ...signPhone(installation, nonce) } };
+        }
         const signup = await post('register/start', { ...login, displayName: 'Tester' });
         assert.ok(!signup.code && !signup.developmentCode);
         const code = await receive(0, 'Verify your CoolLamp email', signup.challengeId);
-        const account = await post('register/verify', { challengeId: signup.challengeId, code });
+        const account = await post('register/verify', {
+          challengeId: signup.challengeId,
+          code,
+          ...(await proof('registration', signup.challengeId)),
+        });
         assert.ok(account.sessionToken);
         const unknown = await post('password-reset/start', { email: 'unknown@example.org' });
         const reset = await post('password-reset/start', { email: login.email });
@@ -203,8 +217,11 @@ test('compiled entry points with authenticated local SMTP', async (t) => {
           password,
           code: await receive(1, 'Reset your CoolLamp password', reset.challengeId),
         });
-        await post('login/password', login, 401);
-        assert.ok((await post('login/password', { ...login, password })).sessionToken);
+        await post('login/password', { ...login, ...(await proof('login', login.email)) }, 401);
+        assert.ok(
+          (await post('login/password', { ...login, password, ...(await proof('login', login.email)) }))
+            .sessionToken,
+        );
         assert.equal(messages.length, 2);
         assert.equal((await instance.pool.query("SELECT * FROM outbox WHERE topic='auth-mail'")).rowCount, 2);
       } finally {

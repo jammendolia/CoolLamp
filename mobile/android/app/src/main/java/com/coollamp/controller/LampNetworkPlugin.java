@@ -199,6 +199,32 @@ public class LampNetworkPlugin extends Plugin {
         result.put("publicKeyThumbprint",thumbprint);result.put("keyState",keyState);return result;
     }
 
+    @PluginMethod public void proveHomeInstallation(PluginCall call) {
+        String nonce=call.getString("nonce");
+        if(nonce==null || !nonce.matches("[a-f0-9]{32}") || nonce.equals("00000000000000000000000000000000")){
+            call.reject("Invalid phone challenge.");return;
+        }
+        getBridge().execute(() -> {
+            synchronized(HOME_IDENTITY_LOCK){
+                try {
+                    KeyStore store=KeyStore.getInstance("AndroidKeyStore");store.load(null);
+                    String record=getContext().getSharedPreferences(HOME_IDENTITY_PREFERENCES,Context.MODE_PRIVATE)
+                        .getString(HOME_IDENTITY_RECORD,null);
+                    if(record==null)throw new Exception(HOME_IDENTITY_RECOVERY);
+                    verifiedHomeIdentity(new JSONObject(record),store);
+                    java.security.Signature signer=java.security.Signature.getInstance("SHA256withECDSA");
+                    signer.initSign((java.security.PrivateKey)store.getKey(HOME_IDENTITY_ALIAS,null));
+                    signer.update(("coollamp.us:phone:v1:"+nonce).getBytes(StandardCharsets.UTF_8));
+                    JSObject result=new JSObject();
+                    byte[] spki=store.getCertificate(HOME_IDENTITY_ALIAS).getPublicKey().getEncoded();
+                    result.put("publicKey",Base64.encodeToString(spki,Base64.NO_WRAP));
+                    result.put("signature",Base64.encodeToString(signer.sign(),Base64.NO_WRAP));
+                    call.resolve(result);
+                }catch(Exception failure){call.reject("Unlock this phone to verify its Home identity.");}
+            }
+        });
+    }
+
     @PluginMethod public void homeInstallationIdentity(PluginCall call) {
         getBridge().execute(() -> {
             synchronized(HOME_IDENTITY_LOCK){

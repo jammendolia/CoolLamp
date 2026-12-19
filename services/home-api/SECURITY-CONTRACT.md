@@ -1,0 +1,10 @@
+# Home API account and access changes
+
+This revision is a coordinated preview upgrade. Keep the old app and server together until both replacements pass staging. No mixed-version fallback is supported.
+
+- Request a one-use phone challenge with purpose, subject and installation. The subject is the email for password login, the email challenge ID for registration or enrollment completion, or the provider name for a verified provider. Sign only the fixed CoolLamp domain and nonce with the protected P-256 key. Return the public SPKI and DER signature as standard base64. The server pins the SPKI digest and consumes the scoped nonce within two minutes. This proves possession, not hardware attestation.
+- Signup requires the registration code and proof. Known installations use password and proof. New, reinstalled or legacy installations also require mailbox approval before a session or grants are issued. Reset invalidates pending approvals. One native installation belongs to one account. Reject silent rebinding. Use a separate installation for another account. Home-specific revocation persists for that installation. Remove membership to end access on all installations.
+- Session inventory and current-session logout are separate from Home grants. Remote session termination and Home writes require a recent sign-in. Clear local credentials even when remote logout is unconfirmed. A remote logout ends that session only.
+- Invitations are in-app only. Owners can cancel pending invitations by ID. Only the intended verified recipient can accept. Cancellation and acceptance serialize on the Home.
+- Each Home change sends a random requestId in its JSON object. Scope it by account and installation. Store the original result, request fingerprint and authorization scope transactionally. Recheck current access on replay. A resolution request serializes with the write and permanently closes an unused ID. It never initiates a Home change. The client keeps the ID until a confirmed outcome and fresh read. No automatic mutation retries.
+- Changes to physical device grants and offline local control are separate from the cloud membership API.

@@ -2,7 +2,8 @@ import type { PoolClient } from 'pg';
 import { z } from 'zod';
 import { id, label, email, audit, Problem, type Viewer } from './model.js';
 
-const homeFields = 'id,name,revision,authorization_revision AS "authorizationRevision",created_at AS "createdAt"';
+const homeFields =
+  'id,name,revision,authorization_revision AS "authorizationRevision",created_at AS "createdAt"';
 type Home = { id: string; name: string; revision: number; authorizationRevision: number; createdAt: Date };
 
 async function changed(db: PoolClient, home: string, actor: string, event: string, target: string) {
@@ -40,24 +41,33 @@ export async function grantActiveHomes(db: PoolClient, account: string, installa
 }
 
 export async function session(db: PoolClient, v: Viewer) {
-  const homes = await db.query(
-    `SELECT h.id,h.name FROM homes h JOIN active_access g ON h.id=g.home_id
-    WHERE g.account_id=$1 AND g.installation_id=$2 ORDER BY h.created_at,h.id`,
-    [v.account.id, v.installationId],
+  const sessions = await db.query(
+    `SELECT s.public_id AS id,i.display_name AS "displayName",s.issued_at AS "issuedAt",
+            s.last_seen AS "lastSeen",s.public_id=$2 AS current
+     FROM sessions s JOIN installations i ON s.installation_id=i.id
+     WHERE s.account_id=$1 AND s.revoked_at IS NULL AND s.expires_at>now()
+       AND s.last_seen>now()-interval '7 days' ORDER BY s.issued_at DESC`,
+    [v.account.id, v.sessionId],
   );
-  const pending = await db.query(
-    `SELECT i.id,i.home_id AS "homeId", h.name AS "homeName", a.display_name AS "inviterName",
+  // A single MVCC snapshot keeps Home membership and pending invitations consistent.
+  const directory = (
+    await db.query(
+      `SELECT coalesce((SELECT json_agg(hs) FROM (SELECT h.id,h.name FROM homes h JOIN active_access g ON h.id=g.home_id
+    WHERE g.account_id=$1 AND g.installation_id=$2 ORDER BY h.created_at,h.id) hs),'[]') AS homes,
+    coalesce((SELECT json_agg(inv) FROM (SELECT i.id,i.home_id AS "homeId", h.name AS "homeName", a.display_name AS "inviterName",
     i.recipient_name AS "recipientName",'member' AS role, i.expires_at AS "expiresAt"
     FROM invitations i JOIN homes h ON h.id=i.home_id JOIN accounts a ON a.id=i.inviter_id
-    WHERE i.recipient_email=$1 AND i.consumed_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at>now()`,
-    [v.account.email],
-  );
+    WHERE i.recipient_email=$3 AND i.consumed_at IS NULL AND i.cancelled_at IS NULL AND i.expires_at>now()) inv),'[]') AS pending`,
+      [v.account.id, v.installationId, v.account.email],
+    )
+  ).rows[0];
   return {
     version: 1,
     account: { ...v.account, verified: true },
     installationId: v.installationId,
-    homes: homes.rows,
-    pendingInvitations: pending.rows,
+    sessions: sessions.rows,
+    homes: directory.homes,
+    pendingInvitations: directory.pending,
   };
 }
 
@@ -77,7 +87,7 @@ export async function createHome(db: PoolClient, v: Viewer, body: unknown) {
   return { version: 1, homeId, home };
 }
 
-async function access(db: PoolClient, v: Viewer, homeId: string, manage: boolean) {
+export async function access(db: PoolClient, v: Viewer, homeId: string, manage: boolean) {
   const home = (
     await db.query<Home>(`SELECT ${homeFields} FROM homes WHERE id=$1 FOR ${manage ? 'UPDATE' : 'SHARE'}`, [
       homeId,
@@ -111,7 +121,7 @@ export async function homeView(db: PoolClient, v: Viewer, homeId: string) {
   const invitations = owner
     ? (
         await db.query(
-          `SELECT id,recipient_name AS "displayName",'member' AS role,
+          `SELECT id,recipient_name AS "displayName",left(recipient_email,1)||'…@'||split_part(recipient_email,'@',2) AS "recipientHint",'member' AS role,
     'issued' AS status,expires_at AS "expiresAt" FROM invitations
     WHERE home_id=$1 AND consumed_at IS NULL AND cancelled_at IS NULL AND expires_at>now()`,
           [homeId],
@@ -157,6 +167,20 @@ function cancelOpen(db: PoolClient, homeId: string, address: string) {
     AND consumed_at IS NULL AND cancelled_at IS NULL`,
     [homeId, address],
   );
+}
+
+export async function cancel(db: PoolClient, v: Viewer, homeId: string, invitation: string) {
+  await access(db, v, homeId, true);
+  const result = await db.query(
+    `UPDATE invitations SET cancelled_at=now() WHERE id=$1 AND home_id=$2 AND consumed_at IS NULL
+      AND cancelled_at IS NULL AND expires_at>clock_timestamp()`,
+    [invitation, homeId],
+  );
+  if (!result.rowCount)
+    throw new Problem(409, 'invitation-closed', 'Refresh this Home to see the current invitation status.');
+  await db.query('UPDATE homes SET revision=revision+1 WHERE id=$1', [homeId]);
+  await audit(db, 'invitation.cancelled', v.account.id, homeId, invitation);
+  return { version: 1, homeId, outcome: 'cancelled' };
 }
 
 export async function accept(db: PoolClient, v: Viewer, invitation: string) {
@@ -220,5 +244,5 @@ export async function revoke(
     );
   }
   await changed(db, homeId, v.account.id, kind + '.revoked', target);
-  return { version: 1, outcome: 'applied', targetPropagation: [] };
+  return { version: 1, homeId, outcome: 'applied', targetPropagation: [] };
 }

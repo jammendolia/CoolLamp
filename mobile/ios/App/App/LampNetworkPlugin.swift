@@ -34,6 +34,7 @@ public class LampNetworkPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceBrowserDe
     public let pluginMethods: [CAPPluginMethod] = [
         CAPPluginMethod(name: "discover", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "credential", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "proveHomeInstallation", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "homeInstallationIdentity", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "firmwareDigest", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "setFirmwareScreenAwake", returnType: CAPPluginReturnPromise),
@@ -426,6 +427,32 @@ public class LampNetworkPlugin: CAPPlugin, CAPBridgedPlugin, NetServiceBrowserDe
             throw HomeInstallationIdentityFailure.recovery
         }
         return try readVerifiedHomeIdentity()
+    }
+
+    // This bridge can only sign a domain-separated Home API nonce.
+    @objc func proveHomeInstallation(_ call: CAPPluginCall) {
+        guard let nonce = call.getString("nonce"), Self.validLowerHex(nonce, count: 32, nonzero: true) else {
+            call.reject("Invalid phone challenge.")
+            return
+        }
+        homeIdentityQueue.async {
+            do {
+                _ = try Self.readVerifiedHomeIdentity()
+                let key = try Self.readHomeIdentityKey()
+                let payload = Data(("coollamp.us:phone:v1:" + nonce).utf8)
+                var error: Unmanaged<CFError>?
+                guard let publicKey = SecKeyCopyPublicKey(key),
+                      let point = SecKeyCopyExternalRepresentation(publicKey, &error) as Data?,
+                      let signature = SecKeyCreateSignature(key, .ecdsaSignatureMessageX962SHA256,
+                                                            payload as CFData, &error) as Data? else {
+                    throw HomeInstallationIdentityFailure.unavailable
+                }
+                call.resolve(["publicKey": (Self.p256SubjectPublicKeyInfoHeader + point).base64EncodedString(),
+                              "signature": signature.base64EncodedString()])
+            } catch {
+                call.reject("Unlock this phone to verify its Home identity.")
+            }
+        }
     }
 
     @objc func homeInstallationIdentity(_ call: CAPPluginCall) {

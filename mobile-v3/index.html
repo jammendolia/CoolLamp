@@ -33,8 +33,8 @@
         <button class="text-button" id="account-open-sign-in" type="button">I already have an account</button>
       </section>
       <section id="account-verify" class="device-panel" hidden>
-        <h2>Verify your email</h2><p id="account-development-code" class="secondary-copy"></p>
-        <form id="account-verify-form"><label for="account-verification-code">Verification code</label><input id="account-verification-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required><button class="primary-button" type="submit">Verify account</button></form>
+        <h2 id="verification-title">Verify your email</h2><p id="account-development-code" class="secondary-copy"></p>
+        <form id="account-verify-form"><label for="account-verification-code">Verification code</label><input id="account-verification-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required><button class="primary-button" type="submit">Verify code</button></form>
         <button class="text-button" id="account-verification-back" type="button">Start again</button>
       </section>
       <section id="account-reset-request" class="device-panel" hidden>
@@ -52,6 +52,8 @@
 
     <section id="home" aria-labelledby="home-title" hidden>
       <header class="page-header"><div class="section-heading"><div><h1 id="home-title" tabindex="-1">Your lights</h1><select id="home-selector" aria-label="Selected Home" hidden></select></div><button class="text-button" id="open-settings" type="button">Settings</button></div></header>
+      <p class="secondary-copy" id="home-change-feedback" role="status"></p>
+      <button type="button" id="check-home-change" class="secondary-button" hidden>Check pending change</button>
       <section id="home-account-empty" class="device-panel" hidden><h2>Create your first Home</h2><p class="secondary-copy">A Home keeps its devices, people, Rooms, and groups separate from every other Home.</p><form id="create-home-form"><label for="create-home-name">Home name</label><input id="create-home-name" required maxlength="64" value="My home"><button class="primary-button" type="submit">Create Home</button></form></section>
       <section id="home-groups" aria-label="Group controls" hidden></section>
       <section id="home-shared-groups" aria-label="Shared Home groups" hidden></section>
@@ -70,6 +72,7 @@
       <button class="secondary-button devices-entry" id="open-people-access" type="button">People &amp; access <span aria-hidden="true">›</span></button>
       <p class="secondary-copy">Invite people, review phones, and manage access to this Home.</p>
       <p id="settings-account" class="secondary-copy"></p>
+      <p id="settings-change-feedback" class="secondary-copy" role="status"></p>
       <section class="device-panel"><h2>Homes</h2><p class="secondary-copy">Keep separate properties and shared Homes isolated.</p><form id="create-additional-home-form"><label for="create-additional-home-name">New Home name</label><input id="create-additional-home-name" required maxlength="64"><button class="secondary-button" type="submit">Create another Home</button></form></section>
     </section>
 
@@ -79,6 +82,12 @@
       <section id="people-signed-in" class="device-panel" hidden>
         <div class="section-heading"><div><h2>Account</h2><p id="people-account" class="secondary-copy"></p></div><button id="people-sign-out" class="text-button" type="button">Sign out</button></div>
       </section>
+      <section id="active-sessions" class="device-panel" hidden>
+        <h2>Signed-in sessions</h2>
+        <p class="secondary-copy">End a session to require sign-in again. To remove someone’s Home access, remove their membership.</p>
+        <ul id="session-list" class="access-list"></ul>
+      </section>
+      <button id="refresh-people" type="button" class="text-button">Refresh access</button>
       <section id="pending-invitations" class="device-panel" hidden>
         <h2>Invitations</h2><ul id="pending-invitation-list" class="access-list"></ul>
       </section>
@@ -86,14 +95,14 @@
       <section id="people-home-content" hidden>
         <button id="connect-current-home" class="primary-button" type="button" hidden>Connect current lights</button>
         <section class="device-panel"><h2>People</h2><ul id="people-list" class="access-list"></ul></section>
-        <section id="people-invitations" class="device-panel" hidden><h2>Sent invitations</h2><ul id="people-invitation-list" class="access-list"></ul></section>
+        <section id="people-invitations" class="device-panel" hidden><h2>Pending invitations</h2><ul id="people-invitation-list" class="access-list"></ul></section>
         <section id="invite-panel" class="device-panel" hidden>
           <h2>Invite someone</h2>
-          <p class="secondary-copy">Members can control power, brightness, effects, Rooms, groups, Scenes, and ordinary schedules. They can’t manage people, Wi-Fi, setup, or updates.</p>
+          <p id="invite-scope" class="secondary-copy">Members can control power, brightness, effects, Rooms, groups, Scenes, and ordinary schedules. They can’t manage people, Wi-Fi, setup, or updates.</p>
           <form id="invite-form">
             <label for="invite-name">Name</label><input id="invite-name" required maxlength="64">
             <label for="invite-email">Verified email</label><input id="invite-email" type="email" required maxlength="254">
-            <button class="primary-button" type="submit">Send invitation</button>
+            <button class="primary-button" type="submit">Create invitation</button>
           </form>
         </section>
       </section>

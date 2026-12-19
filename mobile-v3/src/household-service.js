@@ -12,6 +12,10 @@ export class PreviewInstallationIdentity {
   constructor({ native, isNative, storage = globalThis.localStorage } = {}) {
     Object.assign(this, { native, isNative, storage });
   }
+  async sign(nonce) {
+    if (!this.isNative || !OPAQUE_ID.test(nonce)) throw failure('This build cannot verify your phone.');
+    return this.native.proveHomeInstallation({ nonce });
+  }
   async ensure() {
     if (this.isNative) {
       const value = await this.native.homeInstallationIdentity();
@@ -48,9 +52,12 @@ export class HouseholdSessionStore {
 }
 
 export class HouseholdServiceClient {
-  constructor({ baseUrl, fetch: request = globalThis.fetch?.bind(globalThis), identity, sessions } = {}) {
+  constructor({ baseUrl, fetch: request = globalThis.fetch?.bind(globalThis), identity, sessions, protectedApi = baseUrl === liveHomeApi, storage = globalThis.localStorage } = {}) {
     this.baseUrl = String(baseUrl || '').replace(/\/$/, '');
     this.live = this.baseUrl === liveHomeApi;
+    this.protectedApi = this.live || protectedApi;
+    this.storage = storage;
+    this.pending = null;
     this.fetch = request;
     this.identity = identity;
     this.sessions = sessions;
@@ -69,9 +76,14 @@ export class HouseholdServiceClient {
     let response;
     try {
       response = await this.fetch(this.baseUrl + path, { method, redirect: 'error', credentials: 'omit', cache: 'no-store',
+        signal: AbortSignal.timeout(15000),
         headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body) });
     } catch { throw failure('The household service could not be reached.', { code: 'service-unavailable' }); }
+    if (response.status === 401 && token && token === this.token) {
+      this.token = ''; this.session = null; this.view = null; this.publish();
+      await this.sessions.write('');
+    }
     if (response.status === 429) throw failure('Too many requests. Wait a minute and try again.', { status: 429 });
     let result;
     try { result = await response.json(); } catch { throw failure('The household service returned an unreadable response.'); }
@@ -108,18 +120,34 @@ export class HouseholdServiceClient {
     return this.request('/v1/auth/register/start', { method: 'POST', token: '', body: { email, password, displayName, installation } });
   }
 
-  async verifyRegistration(challengeId, code) {
-    return this.acceptAuthentication(await this.request('/v1/auth/register/verify', { method: 'POST', token: '', body: { challengeId, code } }));
+  async phoneProof(purpose, subject, installation) {
+    if (!this.protectedApi) return {};
+    const { nonce } = await this.request('/v1/auth/phone/challenge', {
+      method: 'POST', token: '', body: { purpose, subject, installation }
+    });
+    const { publicKey, signature } = await this.identity.sign(nonce);
+    return { installation, proof: { nonce, publicKey, signature } };
+  }
+
+  async verifyRegistration(challengeId, code, enrollment = false) {
+    const proof = this.protectedApi
+      ? await this.phoneProof(enrollment ? 'enrollment' : 'registration', challengeId, await this.identity.ensure())
+      : {};
+    const path = enrollment ? '/v1/auth/phone/approve' : '/v1/auth/register/verify';
+    return this.acceptAuthentication(await this.request(path, { method: 'POST', token: '', body: { challengeId, code, ...proof } }));
   }
 
   async passwordLogin({ email, password }) {
     const installation = await this.identity.ensure();
-    return this.acceptAuthentication(await this.request('/v1/auth/login/password', { method: 'POST', token: '', body: { email, password, installation } }));
+    const proof = await this.phoneProof('login', email, installation);
+    const result = await this.request('/v1/auth/login/password', { method: 'POST', token: '', body: { email, password, installation, ...proof } });
+    if (result.approvalRequired) return result;
+    return this.acceptAuthentication(result);
   }
 
   async providerLogin(provider, authorization) {
     const installation = await this.identity.ensure();
-    return this.acceptAuthentication(await this.request('/v1/auth/login/provider', { method: 'POST', token: '', body: { provider, authorization, installation } }));
+    return this.acceptAuthentication(await this.request('/v1/auth/login/provider', { method: 'POST', token: '', body: { provider, authorization, installation, ...await this.phoneProof('provider', provider, installation) } }));
   }
 
   async linkProvider(provider, authorization) {
@@ -139,36 +167,112 @@ export class HouseholdServiceClient {
   }
 
   async refresh(homeId = this.homeId) {
-    if (!homeId) { this.view = null; this.publish(); return null; }
-    this.view = await this.request(`/v1/homes/${homeId}`);
-    this.session = await this.request('/v1/session');
-    this.publish();
-    return this.view;
+    const token = this.token;
+    const session = await this.request('/v1/session');
+    if (!token || this.token !== token) throw failure('Sign in again.');
+    const id = homeId || session.homes[0]?.id;
+    if (id && !session.homes.some(home => home.id === id)) {
+      this.view = null; this.session = session; this.publish();
+      throw failure('This Home is no longer available.', { status: 403 });
+    }
+    const view = id ? await this.request(`/v1/homes/${id}`) : null;
+    if (this.token !== token) throw failure('Sign in again.');
+    this.session = session; this.view = view; this.publish();
+    return view;
   }
 
   async signOut() {
-    if (this.token) await this.request('/v1/session/logout', { method: 'POST' }).catch(() => {});
-    this.token = ''; this.session = null; this.view = null;
+    const token = this.token;
+    this.token = ''; this.session = null; this.view = null; this.publish();
+    const remote = token ? this.request('/v1/session/logout', { method: 'POST', token })
+      .then(result => result?.signedOut === true, error => error.status === 401) : Promise.resolve(false);
     await this.sessions.write('');
-    this.publish();
+    return { confirmed: await remote };
   }
 
+  async endSession(id) {
+    if (!OPAQUE_ID.test(id)) throw failure('Select a session.');
+    await this.request(`/v1/sessions/${id}/revoke`, { method: 'POST' });
+    await this.refresh();
+    if (this.session.sessions.some(s => s.id === id)) throw failure('Session status is not confirmed. Refresh to check.');
+  }
+
+  get pendingKey() {
+    return this.protectedApi && this.session
+      ? `coollamp.pending.v1.${this.session.account.id}.${this.session.installationId}` : '';
+  }
+  get pendingChange() {
+    const key = this.pendingKey;
+    return key && (this.storage?.getItem(key) || (this.pending?.key === key && this.pending.id));
+  }
+  rememberChange(key, id) {
+    if (id) this.storage?.setItem(key, id);
+    else this.storage?.removeItem(key);
+    this.pending = id ? { key, id } : null;
+    this.publish();
+  }
+  async resolveChange() {
+    if (this.writing) throw failure('A change is still in progress.');
+    const key = this.pendingKey, id = this.pendingChange;
+    if (!id || !OPAQUE_ID.test(id)) throw failure('No change to check.');
+    this.writing = true;
+    try {
+      const answer = await this.request(`/v1/requests/${id}/resolve`, { method: 'POST' });
+      if (!['applied','not-applied','access-ended'].includes(answer.status)) throw failure('Could not confirm the change.');
+      if (key !== this.pendingKey) throw failure('Sign in again.');
+      await this.refresh(answer.result?.homeId || null);
+      this.rememberChange(key, '');
+      return answer.status;
+    } finally { this.writing = false; }
+  }
+
+  async changeHome(path, payload, selectResult = false) {
+    if (!this.protectedApi) {
+      const result = await this.request(path, { method: 'POST', body: payload });
+      await this.refresh(selectResult ? result.homeId : this.homeId);
+      return result;
+    }
+    if (this.writing || this.pendingChange) throw failure('Check the previous Home change before continuing.');
+    const key = this.pendingKey;
+    if (!key) throw failure('Sign in again.');
+    const requestId = randomId();
+    this.writing = true;
+    try {
+      this.rememberChange(key, requestId);
+      let result;
+      try {
+        result = await this.request(path, { method: 'POST', body: { ...payload, requestId } });
+      } catch (error) {
+        if ([400,401,403,404,409,429].includes(error.status)) {
+          this.rememberChange(key, '');
+          throw error;
+        }
+        throw failure('Change not confirmed. Check its status before trying again.', { uncertain: true });
+      }
+      if (key !== this.pendingKey) throw failure('Sign in again.');
+      try { await this.refresh(selectResult ? result.homeId : this.homeId); }
+      catch { throw failure('Change saved. Check its status to refresh your Home.', { uncertain: true }); }
+      this.rememberChange(key, '');
+      return result;
+    } finally { this.writing = false; }
+  }
+
+  async cancelInvite(id) {
+    return this.changeHome(`/v1/homes/${this.homeId}/invitations/${id}/cancel`);
+  }
   async migrateExisting({ name = 'Primary home', devices, groups = [] }) {
     this.view = await this.request(`/v1/homes/${this.homeId}/migrate-existing`, { method: 'POST', body: { name, devices, groups } });
     this.publish(); return this.view;
   }
   async createHome(name) {
-    const result = await this.request('/v1/homes', { method: 'POST', body: { name } });
-    await this.refresh(result.homeId); return result;
+    return this.changeHome('/v1/homes', { name }, true);
   }
   async selectHome(homeId) { return this.refresh(homeId); }
   async invite(recipientEmail, recipientName) {
-    const result = await this.request(`/v1/homes/${this.homeId}/invitations`, { method: 'POST', body: { recipientEmail, recipientName } });
-    await this.refresh(); return result;
+    return this.changeHome(`/v1/homes/${this.homeId}/invitations`, { recipientEmail, recipientName });
   }
   async accept(invitationId) {
-    const result = await this.request(`/v1/invitations/${invitationId}/accept`, { method: 'POST' });
-    await this.refresh(result.homeId); return result;
+    return this.changeHome(`/v1/invitations/${invitationId}/accept`, undefined, true);
   }
   async grantDeliveryWork() { return (await this.request(`/v1/homes/${this.homeId}/grant-deliveries`)).deliveries; }
   async uploadGrantEnvelope(deliveryId, value) {
@@ -179,12 +283,10 @@ export class HouseholdServiceClient {
     return this.request(`/v1/homes/${this.homeId}/grant-deliveries/${deliveryId}/confirm`, { method: 'POST', body: confirmation });
   }
   async revokePhone(installationId) {
-    const result = await this.request(`/v1/homes/${this.homeId}/installations/${installationId}/revoke`, { method: 'POST' });
-    await this.refresh(); return result;
+    return this.changeHome(`/v1/homes/${this.homeId}/installations/${installationId}/revoke`);
   }
   async revokePerson(accountId) {
-    const result = await this.request(`/v1/homes/${this.homeId}/people/${accountId}/revoke`, { method: 'POST' });
-    await this.refresh(); return result;
+    return this.changeHome(`/v1/homes/${this.homeId}/people/${accountId}/revoke`);
   }
 
   directoryDevices() {

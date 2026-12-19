@@ -2,6 +2,8 @@
 
 This package is the TypeScript and PostgreSQL foundation for the household service. It is separate from the loopback preview in `mobile-v3/dev-service`. The preview still uses its own data. No existing app, Home or installation has been migrated.
 
+Read [the account and access contract](SECURITY-CONTRACT.md) and [coordinated upgrade procedure](deploy/README.md) before staging this revision. Older account previews require replacement.
+
 ## Verify locally
 
 Use Node 22.19 or newer, pnpm, and PostgreSQL tools on PATH. From `services/home-api` run
@@ -60,14 +62,14 @@ The worker claims one message at a time with a 30-second lease and a 10-second s
 
 ## Implemented behavior
 
-- The account API accepts the preview's registration, verification, password login, reset, session and logout requests. Registration creates no Home. Passwords use Argon2id with 32 MiB, three iterations and one lane. Sessions last 30 days and are stored by token digest. A password reset invalidates existing sessions and other outstanding password resets.
+- The account API accepts the preview's registration, verification, password login, reset, session and logout requests. Registration creates no Home. Passwords use Argon2id with 32 MiB, three iterations and one lane. Sessions last up to 30 days, expire after seven days of inactivity, require a sign-in within 15 minutes for management changes and are stored by token digest. A password reset invalidates existing sessions and other outstanding password resets.
 - Registration and reset codes last ten minutes and permit five guesses. The database limits registration, reset and login attempts per normalized email and action. Auth mail is queued transactionally. The worker regenerates the code from the challenge ID and server key. Reset requests for unknown or provider-only accounts receive the same generic API response and generate no email.
 - The provider interface accepts verified subjects for Apple, Google and Facebook. A matching email alone cannot link an existing account. Provider enrollment and explicit linking still require live integration.
-- Home creation, listing, viewing, pending invitations, acceptance and removal use the preview routes. Only the owner can manage invitations and remove access. Invitations appear in the verified recipient's session for seven days. Issuing a replacement cancels the earlier invitation. There is no invitation email yet.
-- Login grants a new installation access to active memberships. Existing revoked grants stay revoked on that installation. Removing a phone from one Home leaves other Homes intact. Removing the membership blocks every phone for that Home. The last owner phone is protected. Home changes enqueue authorization revisions for future device work. The API returns empty device and group lists. It has no physical device or command path.
+- Home creation, listing, viewing, pending invitations, acceptance and removal use the preview routes. Only the owner can manage invitations and remove access. Invitations appear in the verified recipient's session for seven days. Owners can cancel a pending invitation. Issuing a replacement cancels the earlier invitation. There is no invitation email yet.
+- Phone proof and mailbox approval grant a new installation access to active memberships. Existing revoked grants stay revoked on that installation. Removing a phone from one Home leaves other Homes intact. Removing the membership blocks every phone for that Home. The last owner phone is protected. Home changes enqueue authorization revisions for future device work. The API returns empty device and group lists. It has no physical device or command path.
 
 ## Before connecting real households
 
-Verify live sender delivery. Implement and review provider verification and account linking, protected installation key proof, stronger abuse controls, breached-password screening, session renewal, recovery and account deletion. The current phone identifiers are client assertions. A person who can sign in on a fresh installation can obtain new grants while their membership is active.
+Verify live sender delivery. Implement and review provider verification and account linking, native proof verification on physical phones, stronger abuse controls, breached-password screening, session renewal, recovery and account deletion. The server verifies key possession, with no hardware attestation. An approved replacement phone receives access while its account membership remains active.
 
 Complete the shared mutation and reconciliation protocol, authorization propagation, roster migration, and encrypted device grant integration. Review TLS ingress, origin policy, key management, monitoring, record retention, and encrypted backup restoration on a replacement AlienJoe VM. Verify the two-phone flow with physical lamps, offline LAN access and remote operation separately before accepting household control.

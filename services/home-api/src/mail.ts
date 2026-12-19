@@ -1,7 +1,7 @@
 import { createHmac } from 'node:crypto';
 import type { Pool } from 'pg';
 
-export type Purpose = 'registration' | 'reset';
+export type Purpose = 'registration' | 'reset' | 'enrollment';
 export interface Mailer {
   send(message: {
     challengeId: string;

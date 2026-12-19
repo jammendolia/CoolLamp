@@ -10,6 +10,12 @@ The dedicated `coollamp-home-api` connector runs inside the Ubuntu guest. It use
 
 The origin accepts the original HTTPS scheme and client IP supplied by the local tunnel. CORS is limited to Capacitor's iOS and Android origins. Other clients can omit Origin, so the server must authenticate every protected operation independently. The API uses bearer tokens and does not rely on cookies. New registrations and password resets are public, rate-limited operations. Email codes still require the originating challenge ID. Provider, development, migration, device, metrics and debug routes are excluded.
 
+## Coordinated upgrade for migration 003
+
+The phone-proof release requires a matching app, gateway and database. Existing sessions are retired, verified account and Home records stay in place, and existing installations require mailbox approval once. Stage a backup and test restore first. Pause ingress and stop the old API and mail worker before applying migration 003 under the schema owner. Apply `runtime-grants.sql` with psql using `-v ON_ERROR_STOP=1 -v runtime_role=coollamp_runtime` as owner. Verify role separation and a non-writable search path. The file grants required table rights and does not revoke pre-existing excess grants.
+
+Check routes, enrollment, session removal, invitation cancellation and request resolution in staging. Scheme, host, CORS and mail throttles must remain in place. After migration, keep pre-proof binaries offline. Prefer a forward fix. Any restore must be isolated with outbound mail disabled until revocations, password revisions and pending jobs are reconciled. Never restore an earlier session to active use.
+
 ## Rollback
 
 Stop the dedicated connector with `sudo systemctl stop coollamp-tunnel` to isolate the gateway. For a permanent rollback remove only the matching published application route and its DNS record in Cloudflare. The API, existing data, backups, Resend DNS and unrelated tunnels can remain in place. Recheck the exact route list after each server change.
