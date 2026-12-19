@@ -18,6 +18,8 @@ To open the browser preview locally, run the following and open the local addres
 node mobile/node_modules/vite/bin/vite.js mobile-v3 --config mobile-v3/vite.config.mjs --host 127.0.0.1
 ```
 
+Native Capacitor builds use `https://api.coollamp.us` for accounts and Home membership. Browser previews use the local development service at `http://127.0.0.1:4317`. The build-time `COOLLAMP_HOUSEHOLD_SERVICE_URL` override supports loopback testing. Leave it unset for live builds. Live and test sign-ins use separate native credential entries. Never enter a real password in the fixture service.
+
 See [Household development handoff](HOUSEHOLD-HANDOFF.md) for the local People & access test service and the boundary between its fixtures and real household control.
 
 ## Native preview and local test inputs

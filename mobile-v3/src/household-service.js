@@ -1,3 +1,5 @@
+import { liveHomeApi } from './home-api-endpoint.js';
+
 const OPAQUE_ID = /^(?!0{32}$)[a-f0-9]{32}$/;
 
 function failure(message, details = {}) { return Object.assign(Error(message), details); }
@@ -30,21 +32,25 @@ export class PreviewInstallationIdentity {
 }
 
 export class HouseholdSessionStore {
-  constructor({ credential, isNative, storage = globalThis.localStorage } = {}) { Object.assign(this, { credential, isNative, storage }); }
+  constructor({ credential, isNative, storage = globalThis.localStorage, baseUrl } = {}) {
+    Object.assign(this, { credential, isNative, storage });
+    this.id = baseUrl === liveHomeApi ? 'coollamp-live-home-session-v1' : 'coollamp-home-service-session-v1';
+  }
   async read() {
-    if (this.isNative) return (await this.credential({ id: 'coollamp-home-service-session-v1' }).catch(() => null))?.value || '';
+    if (this.isNative) return (await this.credential({ id: this.id }))?.value || '';
     return this.storage?.getItem('coollamp.preview.home-session.v1') || '';
   }
   async write(value) {
-    if (this.isNative) await this.credential({ id: 'coollamp-home-service-session-v1', value });
+    if (this.isNative) await this.credential({ id: this.id, value });
     else if (value) this.storage?.setItem('coollamp.preview.home-session.v1', value);
     else this.storage?.removeItem('coollamp.preview.home-session.v1');
   }
 }
 
 export class HouseholdServiceClient {
-  constructor({ baseUrl, fetch: request = globalThis.fetch, identity, sessions } = {}) {
+  constructor({ baseUrl, fetch: request = globalThis.fetch?.bind(globalThis), identity, sessions } = {}) {
     this.baseUrl = String(baseUrl || '').replace(/\/$/, '');
+    this.live = this.baseUrl === liveHomeApi;
     this.fetch = request;
     this.identity = identity;
     this.sessions = sessions;
@@ -62,9 +68,11 @@ export class HouseholdServiceClient {
   async request(path, { method = 'GET', body, token = this.token } = {}) {
     let response;
     try {
-      response = await this.fetch(this.baseUrl + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+      response = await this.fetch(this.baseUrl + path, { method, redirect: 'error', credentials: 'omit', cache: 'no-store',
+        headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body) });
     } catch { throw failure('The household service could not be reached.', { code: 'service-unavailable' }); }
+    if (response.status === 429) throw failure('Too many requests. Wait a minute and try again.', { status: 429 });
     let result;
     try { result = await response.json(); } catch { throw failure('The household service returned an unreadable response.'); }
     if (!response.ok) throw failure(result.message || 'The household service rejected the request.', { code: result.code, status: response.status });

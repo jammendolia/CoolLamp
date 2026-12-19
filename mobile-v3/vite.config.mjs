@@ -6,7 +6,7 @@ import { lampAddress } from '../mobile/src/lamps.js';
 import { assertPrivateImageHeader, privateUpdateAsset, privateUpdatePackage } from './src/private-update-package.js';
 
 const homeImportFile = process.env.COOLLAMP_PREVIEW_HOME_FILE;
-const householdServiceUrl = process.env.COOLLAMP_HOUSEHOLD_SERVICE_URL || 'http://127.0.0.1:4317';
+const householdServiceUrl = process.env.COOLLAMP_HOUSEHOLD_SERVICE_URL || '';
 const homeDevices = homeImportFile ? JSON.parse(readFileSync(homeImportFile, 'utf8')) : [];
 if (!Array.isArray(homeDevices)) throw new Error('The Preview home import must be a list of devices.');
 

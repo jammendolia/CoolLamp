@@ -12,6 +12,7 @@ import { UpdateManager } from './update-manager.js';
 import { mountUpdates } from './updates-view.js';
 import { mountUpdateBadge } from './update-badge.js';
 import { HouseholdServiceClient, HouseholdSessionStore, PreviewInstallationIdentity } from './household-service.js';
+import { homeApiEndpoint } from './home-api-endpoint.js';
 import { mountPeopleAccess } from './people-access-view.js';
 import { mountAccountAccess } from './account-access-view.js';
 import { firmwareBase64 } from '../../mobile/src/bluetooth-firmware.js';
@@ -57,10 +58,11 @@ const directory = new HomeDirectory({
   discover: isNative ? () => native.discover() : undefined,
   factoryPassword: defaultPassword
 });
+const householdEndpoint = homeApiEndpoint(isNative, __COOLLAMP_HOUSEHOLD_SERVICE_URL__);
 const household = new HouseholdServiceClient({
-  baseUrl: __COOLLAMP_HOUSEHOLD_SERVICE_URL__,
+  baseUrl: householdEndpoint,
   identity: new PreviewInstallationIdentity({ native, isNative }),
-  sessions: new HouseholdSessionStore({ credential, isNative })
+  sessions: new HouseholdSessionStore({ credential, isNative, baseUrl: householdEndpoint })
 });
 const devices = mountDevices({
   inventory, directory, household,

@@ -132,13 +132,18 @@ Start the preview in another shell.
 node mobile/node_modules/vite/bin/vite.js mobile-v3 --config mobile-v3/vite.config.mjs --host 127.0.0.1
 ```
 
-The service defaults to `127.0.0.1:4317`. Set
+The browser development service defaults to `127.0.0.1:4317`. Set
 `COOLLAMP_HOUSEHOLD_SERVICE_URL` when building the preview for another
 loopback address or port. Fixture data is saved under the ignored
 `dev-service/.data/` directory. The JSON store writes atomically and saves
 a SHA-256 hash of each bearer session.
 
 ## Production VM handoff
+
+Native previews target `https://api.coollamp.us` for password accounts, sessions and Home membership.
+The live server does not yet implement provider login, inventory migration or device commands.
+The development server implements additional fixture routes. Keep its sessions separate.
+See the Home API deployment notes under `services/home-api/deploy`.
 
 Keep the development server local. The production VM should
 use a stable TLS domain, a reverse proxy, passkey/WebAuthn endpoints,

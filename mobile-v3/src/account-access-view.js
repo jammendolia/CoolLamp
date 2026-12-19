@@ -3,6 +3,12 @@ const text = (id, value) => { $(id).textContent = value || ''; };
 
 export function mountAccountAccess({ client, navigation, providerAuthorization } = {}) {
   let busy = false, registrationChallenge = '', resetChallenge = '';
+  $('account-provider-actions').hidden = client.live && typeof providerAuthorization !== 'function';
+
+  function clearSecrets() {
+    for (const id of ['account-sign-in-password', 'account-register-password', 'account-verification-code',
+      'account-reset-code', 'account-reset-password']) $(id).value = '';
+  }
 
   function showPanel(id) {
     for (const panel of ['account-sign-in', 'account-register', 'account-verify', 'account-reset-request', 'account-reset-complete']) {
@@ -36,7 +42,7 @@ export function mountAccountAccess({ client, navigation, providerAuthorization }
   }
 
   async function authenticated(operation) {
-    await operation(); renderHomes(); navigation.show('home');
+    await operation(); clearSecrets(); renderHomes(); navigation.show('home');
   }
 
   $('account-sign-in-form').onsubmit = event => {
@@ -52,7 +58,7 @@ export function mountAccountAccess({ client, navigation, providerAuthorization }
     return action('Sending verification…', async () => {
       const result = await client.beginRegistration({ email: $('account-register-email').value,
         password: $('account-register-password').value, displayName: $('account-register-name').value });
-      registrationChallenge = result.challengeId; showPanel('account-verify');
+      clearSecrets(); registrationChallenge = result.challengeId; showPanel('account-verify');
       text('account-development-code', result.developmentCode ? `Development verification code: ${result.developmentCode}` : 'Check your email for the verification code.');
     });
   };
@@ -67,7 +73,7 @@ export function mountAccountAccess({ client, navigation, providerAuthorization }
     event.preventDefault();
     return action('Sending reset instructions…', async () => {
       const result = await client.beginPasswordReset($('account-reset-email').value);
-      resetChallenge = result.challengeId; showPanel('account-reset-complete');
+      clearSecrets(); resetChallenge = result.challengeId; showPanel('account-reset-complete');
       text('account-development-reset', result.developmentCode ? `Development reset code: ${result.developmentCode}` : 'Check your email for reset instructions.');
     });
   };
@@ -75,6 +81,8 @@ export function mountAccountAccess({ client, navigation, providerAuthorization }
     event.preventDefault();
     return action('Resetting password…', async () => {
       await client.completePasswordReset(resetChallenge, $('account-reset-code').value, $('account-reset-password').value);
+      clearSecrets();
+      $('account-sign-in-email').value = $('account-reset-email').value;
       showPanel('account-sign-in');
     }, 'Password reset. Sign in with the new password.');
   };

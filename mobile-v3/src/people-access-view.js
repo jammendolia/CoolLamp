@@ -20,6 +20,8 @@ function button(label, action, className = 'text-button') {
 
 export function mountPeopleAccess({ client, directory, navigation, onSignedOut }) {
   let busy = false;
+  const notice = $('people-access').querySelector?.('.development-notice');
+  if (notice && client.live) notice.textContent = 'Live account · Lamp sharing is not available yet.';
 
   function setBusy(value, message = '') {
     busy = value;
@@ -56,7 +58,7 @@ export function mountPeopleAccess({ client, directory, navigation, onSignedOut }
     text('people-home-name', view?.home.name || '');
     $('people-home-name').hidden = !view;
     $('invite-panel').hidden = !view?.viewer.canManagePeople;
-    $('connect-current-home').hidden = !view || view.viewer.role !== 'owner' || view.devices.length > 0;
+    $('connect-current-home').hidden = client.live || !view || view.viewer.role !== 'owner' || view.devices.length > 0;
 
     const pending = session?.pendingInvitations || [];
     $('pending-invitations').hidden = !pending.length;
