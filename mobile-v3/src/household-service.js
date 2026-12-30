@@ -416,6 +416,36 @@ export class HouseholdServiceClient {
     return { confirmed: await remote };
   }
 
+  async deleteAccount() {
+    const token = this.token;
+    if (!token || !this.session?.features?.accountDeletion) throw failure('Refresh your account before deleting it.');
+    if (this.writing || this.pendingChange) throw failure('Check the previous Home change before continuing.');
+    this.writing = true;
+    try {
+      let result;
+      try {
+        result = await this.request('/v1/auth/account/delete', { method: 'POST', token, body: { confirm: true } });
+        if (result?.deleted !== true) throw failure('Deletion was not confirmed.');
+      } catch (error) {
+        if (error.code === 'account-delete-lamp-access-pending' && token === this.token) {
+          // The server has already revoked Home memberships. Drop cached access now.
+          this.refreshVersion++;
+          await this.setView(null);
+          await this.refresh(null).catch(() => {});
+        }
+        if (error.status >= 400 && error.status < 500) throw error;
+        if (token === this.token) await this.clearLocalSession().catch(() => {});
+        throw failure('Deletion could not be confirmed. Sign in again to check your account.', { code: 'account-delete-unconfirmed' });
+      }
+      let localCleared = true;
+      if (token === this.token) {
+        try { await this.clearLocalSession(); }
+        catch { localCleared = false; }
+      }
+      return { deleted: true, appleRevocation: result.appleRevocation, localCleared };
+    } finally { this.writing = false; }
+  }
+
   async endSession(id) {
     if (!OPAQUE_ID.test(id)) throw failure('Select a session.');
     await this.request(`/v1/sessions/${id}/revoke`, { method: 'POST' });
