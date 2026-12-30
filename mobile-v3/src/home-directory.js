@@ -235,6 +235,7 @@ export class HomeDirectory {
         accessoryId: record?.accessoryId ?? null, setupComplete: record?.setupComplete ?? true,
         status: sharedAccess ? (shared.online ? 'online' : 'offline') : wifiRoutePending ? 'unknown' : fresh?.status ?? 'checking',
         lastSeenAt: shared?.lastSeenAt ?? (sharedAccess ? null : seen?.lastSeenAt ?? null), accessSource: sharedAccess ? 'household' : 'personal',
+        recoveredFromBackup: Boolean(recovered),
         recoveryPending: Boolean(recovered && !record && !seed),
         preview: !sharedAccess && verified ? fresh.preview : null
       })];

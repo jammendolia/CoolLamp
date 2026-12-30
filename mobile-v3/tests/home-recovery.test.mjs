@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { HomeRecovery, mergeHomeBackup } from '../src/home-recovery.js';
+import { HomeRecovery, mergeHomeBackup, retryRecoveredWifiRead } from '../src/home-recovery.js';
 import { HomeDirectory } from '../src/home-directory.js';
 import { DeviceInventory } from '../src/device-inventory.js';
 import { linkedDeviceControl } from '../src/household-device-control.js';
@@ -28,6 +28,7 @@ test('an empty reinstall keeps all remote lamps, room assignments, and saved gro
   const restored = directory.entry(leader);
   assert.equal(restored.name, lamp.name);
   assert.equal(restored.room, lamp.room);
+  assert.equal(restored.recoveredFromBackup, true);
   assert.equal(restored.recoveryPending, true);
   assert.equal(restored.groupName, group.name);
   assert.equal(restored.group.active, null);
@@ -166,4 +167,13 @@ test('opening a saved owner card restores its Wi-Fi access even before it is lin
   assert.deepEqual(await control.read(leader), { route: 'wifi' });
   assert.deepEqual(await control.read(leader), { route: 'wifi' });
   assert.equal(attempts, 1);
+});
+
+test('a recovered Wi-Fi route retries temporary read failures and preserves authentication errors', () => {
+  assert.equal(retryRecoveredWifiRead({ requestDeadline: true }), true);
+  assert.equal(retryRecoveredWifiRead({ wifiReadUnavailable: true }), true);
+  assert.equal(retryRecoveredWifiRead({ confirmed: true, status: 503 }), true);
+  assert.equal(retryRecoveredWifiRead({ needsPassword: true, requestDeadline: true }), false);
+  assert.equal(retryRecoveredWifiRead({ confirmed: true, status: 401 }), false);
+  assert.equal(retryRecoveredWifiRead(Error('Lamp identity did not match.')), false);
 });

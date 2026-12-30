@@ -1,4 +1,5 @@
 import { mountBrightness } from './brightness-control.js';
+import { retryRecoveredWifiRead } from './home-recovery.js';
 import { lampPlaybackView } from './playback-controls.js';
 import { createLampPreviewArt, setLampPreviewArt } from './lamp-preview-art.js';
 import { mountEffectWheel } from './effect-wheel.js';
@@ -969,7 +970,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     if (!previewRead) previewReadTimer = setTimeout(refreshDetailPreview, immediate || reconnecting ? 0 : previewStale ? 12000 : 3500);
   }
 
-  async function readWithHandoffRetry(read, signal) {
+  async function readWithHandoffRetry(read, signal, retryRecoveredWifi = false) {
     let failure;
     for (const delay of handoffRetryDelays) {
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
@@ -978,7 +979,8 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
         return await read();
       } catch (error) {
         signal.throwIfAborted();
-        if (!reconnecting || error?.code === 'BLUETOOTH_OFF' || pairingProblem(error) === 'removed' ||
+        const retryWifi = retryRecoveredWifi && retryRecoveredWifiRead(error);
+        if ((!reconnecting && !retryWifi) || error?.code === 'BLUETOOTH_OFF' || pairingProblem(error) === 'removed' ||
             [401, 403].includes(error?.status) ||
             /permission|denied|not authori[sz]ed|authori[sz]ed again|did not match/i.test(error?.message ?? '')) throw error;
         failure = error;
@@ -1160,7 +1162,8 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     if (reconnecting) renderDetail();
     text('detail-feedback', reconnecting ? '' : 'Checking lamp…');
     let result;
-    try { result = await readWithHandoffRetry(() => readDetail(signal), signal); }
+    const backedUpWifi = lampRow(shownId)?.recoveredFromBackup && !inventory.get(shownId)?.accessoryId && wifiAvailable() !== false;
+    try { result = await readWithHandoffRetry(() => readDetail(signal), signal, backedUpWifi); }
     catch (error) {
       reconnecting = false;
       if (detail?.state && !detailNeedsCheck) previewStale = true;

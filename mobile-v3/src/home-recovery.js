@@ -98,6 +98,11 @@ export function mergeHomeBackup(remote, before, local, forgotten) {
   return normalizeSnapshot({ lamps: [...lamps.values()], groups: snapshotGroups });
 }
 
+export function retryRecoveredWifiRead(error) {
+  return !error?.needsPassword && (error?.requestDeadline === true || error?.wifiReadUnavailable === true ||
+    (error?.confirmed === true && error.status === 503));
+}
+
 function routeHint(device) {
   const wifiAddress = localLampAddress(device?.wifiAddress);
   return wifiAddress && !device?.wifiChange && !device?.verifyWifiRoute ?
@@ -290,13 +295,14 @@ export class HomeRecovery {
   async #restoreRoute(active, lamp, hint) {
     const { signal } = active.controller;
     try { await this.setup.restoreVerifiedRoute(lamp, hint, { signal }); }
-    catch {
-      if (!this.#current(active) || !hint.factoryWifiAccess || !this.discover) return false;
-      try {
-        const address = discoveryAddresses(await this.discover()).get(lamp.id);
-        if (!this.#current(active) || !address || address === hint.wifiAddress) return false;
-        await this.setup.restoreVerifiedRoute(lamp, { ...hint, wifiAddress: address }, { signal, discovered: true });
-      } catch { return false; }
+    catch (error) {
+      if (!this.#current(active)) return false;
+      if (!hint.factoryWifiAccess || !this.discover) throw error;
+      const located = await this.discover().catch(() => null);
+      if (!this.#current(active)) return false;
+      const address = discoveryAddresses(located).get(lamp.id);
+      if (!address || address === hint.wifiAddress) throw error;
+      await this.setup.restoreVerifiedRoute(lamp, { ...hint, wifiAddress: address }, { signal, discovered: true });
     }
     if (!this.#current(active)) return false;
     this.onChange?.();
