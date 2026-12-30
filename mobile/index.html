@@ -1,50 +1,842 @@
 <!doctype html>
-<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><meta name="theme-color" content="#10151d"><title>CoolLamp</title></head>
-<body><main>
-  <header class="app-header"><div><p class="eyebrow">YOUR LIGHT, YOUR WAY</p><h1>CoolLamp<span class="brand-dot">.</span></h1></div><span id="connectionBadge" class="badge">Not connected</span></header>
-<nav aria-label="Main navigation"><button data-page="lamps" aria-current="page">My lamps</button><button data-page="light">Light</button><button data-page="settings">Settings</button></nav>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#f6f3ed">
+<title>CoolLamp</title>
+</head>
+<body>
+<main id="app">
+<div id="toast" class="toast" hidden aria-hidden="true"></div>
+  <header class="app-header">
+<div class="brand">
+<img class="brand-mark" src="/app-icon.png" alt="">
+<div>
+<h1>CoolLamp</h1>
+<p class="eyebrow">A little light. A lovely feeling.</p>
+</div>
+</div>
+</header>
+<nav aria-label="Main navigation">
+<button data-page="home" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m3 10 9-7 9 7v10h-6v-7H9v7H3z"></path></svg><span>Home</span></button>
+<button data-page="lights">
+<svg viewBox="0 0 24 24" aria-hidden="true">
+<rect x="4" y="4" width="6" height="6" rx="2">
+</rect>
+<rect x="14" y="4" width="6" height="6" rx="2">
+</rect>
+<rect x="4" y="14" width="6" height="6" rx="2">
+</rect>
+<rect x="14" y="14" width="6" height="6" rx="2">
+</rect>
+</svg>
+<span>Lights</span>
+</button>
+<button data-page="automations"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"></circle><path d="M12 8v4l3 2M5 4l2 2M19 4l-2 2"></path></svg><span>Automations</span></button>
+<button data-page="app-settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 17h16"></path><circle cx="9" cy="7" r="3"></circle><circle cx="15" cy="17" r="3"></circle></svg><span>Settings</span></button>
+</nav>
+<section id="page-home"><div class="v2-page-heading"><div><p id="v2HomeSubtitle" class="eyebrow">MAKE YOURSELF AT HOME</p><h2 tabindex="-1">Your home</h2></div><button class="v2-add-button" data-v2="add" aria-label="Add a lamp">+</button></div><div id="v2HomeContent"></div></section>
+<section id="page-lights" hidden aria-labelledby="v2LightsTitle"><div class="v2-page-heading"><div><p id="v2LightsHome" class="eyebrow">MY HOME</p><h2 id="v2LightsTitle" tabindex="-1">Lights</h2></div><button class="v2-add-button" data-v2="add" aria-label="Add a light">+</button></div><p class="page-intro">Find lights by where they live or how they play together.</p><div id="v2LightsContent"></div></section>
+<section id="page-automations" hidden aria-labelledby="v2AutomationsTitle"><div class="v2-page-heading"><div><p id="v2AutomationsHome" class="eyebrow">MY HOME</p><h2 id="v2AutomationsTitle" tabindex="-1">Automations</h2></div></div><p class="page-intro">Lighting that keeps its rhythm at home.</p><div id="v2AutomationsContent"></div></section>
+<section id="page-help" hidden aria-labelledby="v2HelpTitle"><p class="eyebrow">A LITTLE GUIDANCE</p><h2 id="v2HelpTitle" tabindex="-1">Help</h2><p class="page-intro">Choose what you’d like to do.</p><div id="v2HelpContent"></div></section>
+<section id="page-bridges" hidden aria-labelledby="bridgesHeading"><h2 id="bridgesHeading" tabindex="-1" class="sr-only">Bridges</h2><div id="bridgeManagement"></div></section>
+<section id="page-app-settings" hidden><p class="eyebrow">MY HOME</p><h2 tabindex="-1">Settings</h2><p class="page-intro">Home details, device care, and help.</p><div class="v2-settings-list"><button data-v2="people-access"><span><strong>People &amp; access</strong><small>See who can use this Home</small></span><span>›</span></button><button data-v2="devices"><span><strong>Lights &amp; devices</strong><small>Setup, updates, and maintenance</small></span><span>›</span></button><button data-v2="lamp-settings"><span><strong>Light details</strong><small>Name, room, and device settings</small></span><span>›</span></button><button data-v2="network"><span><strong>Home Wi-Fi</strong><small>Connect or change a light’s network</small></span><span>›</span></button><button data-v2="bridges"><span><strong>Home controllers</strong><small>Bridges, connection helpers, and local services</small></span><span>›</span></button><button data-v2="updates"><span><strong>Device care</strong><small>Updates and maintenance</small></span><span>›</span></button><button data-v2="appearance"><span><strong>Lamp designs</strong><small>Physical shape and strip setup</small></span><span>›</span></button></div><div class="panel"><label for="v2Theme">Appearance</label><select id="v2Theme"><option value="system">Follow my phone</option><option value="light">Light</option><option value="dark">Dark</option></select><p class="hint">Text size follows your phone’s accessibility settings.</p></div><div class="v2-settings-list"><button data-v2="help"><span><strong>Help &amp; guides</strong><small>Setup, controls, and troubleshooting</small></span><span>›</span></button><button data-v2="hardware"><span><strong>Advanced &amp; custom builds</strong><small>LED count, power limit, and guided strip setup</small></span><span>›</span></button></div><div class="v2-settings-list v2-legal-links"><a href="https://jammendolia.github.io/CoolLamp/support/" target="_blank" rel="noopener"><span><strong>Support</strong><small>Setup help and problem reporting</small></span><span>↗</span></a><a href="https://jammendolia.github.io/CoolLamp/privacy/" target="_blank" rel="noopener"><span><strong>Privacy policy</strong><small>How CoolLamp handles information</small></span><span>↗</span></a></div><p class="v2-private" id="v2Version">CoolLamp</p></section>
+<section id="page-people-access" hidden aria-labelledby="v2PeopleAccessTitle"><button type="button" class="text-button v2-back-link" data-v2="back-settings">‹ Settings</button><div class="v2-page-heading"><div><p id="v2PeopleAccessHome" class="eyebrow">MY HOME</p><h2 id="v2PeopleAccessTitle" tabindex="-1">People &amp; access</h2></div></div><p class="page-intro">See who can use this Home.</p><div id="v2PeopleAccessContent"></div></section>
   <p id="status" role="status" aria-live="polite">Find a lamp on Wi-Fi, or add one using Bluetooth.</p>
-  <section id="page-lamps"><div class="section-title"><div><p class="eyebrow">AT HOME</p><h2>My lamps</h2></div><button id="discover" class="compact">Find on Wi-Fi</button></div>
-<div id="lampList" class="lamp-list"></div><p id="emptyLamps" class="hint">Your lamps will appear here. Give each one a name and a room to make it your own.</p>
-<details id="addLamp"><summary>Add or connect a lamp</summary>
-<form id="wifiConnect"><label for="address">Lamp address</label><input id="address" placeholder="coollamp-50b9ac.local" autocapitalize="none" autocomplete="off" required><label for="password">Lamp access password</label><input id="password" type="password" autocomplete="current-password"><p class="hint">The same password you use on the lamp’s webpage. Saved securely on this phone.</p><button>Connect over Wi-Fi</button></form>
-  <div class="connection"><button id="reconnect" hidden>Reconnect to my lamp</button><button id="connect">Find a lamp flashing blue</button><button id="disconnect" class="secondary" hidden>Disconnect</button></div>
-<p class="hint">For a new Bluetooth pairing, hold the knob for six seconds until the lamp flashes blue.</p></details></section>
-<section id="page-light" hidden><div class="section-title"><div><p class="eyebrow" id="lampRoom">YOUR LAMP</p><h2 id="lampTitle">Choose a lamp</h2></div></div><div id="lampArt" class="lamp-art" aria-hidden="true"><svg viewBox="0 0 360 100"><path d="M25 74 C70 74 78 18 119 18 S161 83 202 83 S254 18 300 18 S334 50 340 50"/></svg></div>
-  <fieldset id="controls" disabled><legend>Light & effects</legend>
-    <button id="power" aria-pressed="false">Turn on</button>
-    <label for="brightness">Brightness <output id="brightnessValue">39%</output></label>
-    <input id="brightness" type="range" min="1" max="255" value="100">
-    <div class="section-title"><h3 class="effects-heading">Effects</h3><button id="favoriteEffect" class="compact secondary" aria-pressed="false">Favorite</button></div><input id="effectSearch" type="search" placeholder="Search effects" aria-label="Search effects"><div id="effectCategories" class="chips" aria-label="Effect categories"><button type="button" data-category="all" aria-pressed="true">All</button><button type="button" data-category="favorites" aria-pressed="false">Favorites</button><button type="button" data-category="calm" aria-pressed="false">Calm</button><button type="button" data-category="fire" aria-pressed="false">Fire</button><button type="button" data-category="color" aria-pressed="false">Color</button></div><p id="currentEffect" class="hint"></p><div id="effectGrid" class="effect-grid" role="group" aria-label="Choose an effect"></div><select id="effect" hidden aria-hidden="true" tabindex="-1"></select>
-    <div id="colorControls" hidden>
-      <label for="color">Color for this effect</label><input id="color" type="color" value="#ff3c6e">
-      <p id="colorHint" class="hint"></p>
-      <button id="resetColor" class="secondary">Restore original colors</button>
-    </div>
-    <p id="colorUpgrade" class="hint" hidden>Update the lamp firmware to unlock custom colors and Custom solid.</p>
-    <fieldset id="effectOptions" hidden disabled><legend>Make it yours</legend>
-      <label for="speed">Speed <output id="speedValue">50%</output></label>
-      <input id="speed" type="range" min="1" max="100" value="50">
-      <label for="intensity">Intensity <output id="intensityValue">100%</output></label>
-      <input id="intensity" type="range" min="0" max="100" value="100">
-      <label><input id="dual" type="checkbox"> Use two colors</label>
-      <label for="secondaryColor">Second color</label><input id="secondaryColor" type="color" value="#23a0ff">
-      <p class="hint">For original effects, apply a custom primary color to enable two colors. Speed applies to animated effects.</p>
+  <section id="page-lamps" hidden>
+<div class="section-title">
+<div>
+<p class="eyebrow">AT HOME</p>
+<h2 tabindex="-1">Your lamps</h2>
+</div>
+<button class="v2-add-button" data-v2="add" aria-label="Add a lamp">+</button>
+</div>
+<p class="page-intro">A little atmosphere, in every corner.</p>
+<button type="button" class="secondary" data-v2="bridges">Bridges · connection helpers</button>
+<label class="v2-search-label" for="v2LampSearch">Find a lamp</label><input id="v2LampSearch" type="search" placeholder="Search your lamps" autocomplete="off"><button id="discover" class="secondary compact">Find lamps on home Wi-Fi</button>
+<div class="lamp-fleet-tools" id="v2CarePanel">
+<div class="lamp-fleet-actions">
+<button id="refreshLampFirmware" class="secondary compact">Refresh versions</button>
+<button id="updateAllLamps" class="compact">Update all lamps</button>
+</div>
+<p id="fleetFirmwareStatus" class="hint" role="status" aria-live="polite">Versions refresh in the background. Updates start only when you choose Update all lamps.</p>
+</div>
+<section id="newMeshLamps" class="panel mesh-onboarding" hidden aria-labelledby="newMeshLampsTitle">
+<h3 id="newMeshLampsTitle">New devices nearby</h3>
+<p class="hint">Set up a lamp, bridge or coordinator through an existing household lamp. Keep both powered and nearby.</p>
+<div id="newMeshLampList" class="mesh-new-list"></div>
+</section>
+<section id="meshSetup" class="panel mesh-onboarding" hidden aria-labelledby="meshSetupTitle">
+<h3 id="meshSetupTitle" tabindex="-1">Set up your new device</h3>
+<p id="meshSetupStatus" class="hint" role="status" aria-live="polite"></p>
+<div id="meshSetupPattern" class="mesh-confirm-colors" hidden aria-label="Compare these four colors with the new device"></div>
+<form id="meshSetupForm" hidden>
+<fieldset id="meshSetupFields">
+<label for="meshSetupName">Lamp name</label><input id="meshSetupName" maxlength="48" required autocomplete="off">
+<label for="meshSetupStyle">Lamp design</label><select id="meshSetupStyle"></select><p id="meshSetupDesign" class="hint" hidden></p>
+<div class="mesh-setup-grid"><div><label for="meshSetupLeds">Number of LEDs</label><input id="meshSetupLeds" type="number" min="1" max="1024" required></div><div><label for="meshSetupMilliamps">Power limit (mA)</label><input id="meshSetupMilliamps" type="number" min="100" max="20000" required></div></div>
+<label class="check"><input id="meshSetupMicrophone" type="checkbox" checked>Microphone is installed</label>
+<label class="check"><input id="meshSetupPower" type="checkbox">Turn the lamp on</label>
+<label class="check"><input id="meshSetupWifi" type="checkbox">Also connect to Wi-Fi (optional)</label>
+<div id="meshSetupWifiFields" hidden><label for="meshSetupSsid">Wi-Fi network</label><input id="meshSetupSsid" maxlength="32" autocomplete="off"><label for="meshSetupWifiPassword">Wi-Fi password</label><input id="meshSetupWifiPassword" type="password" maxlength="63" autocomplete="new-password"><label class="check"><input id="meshSetupWifiOpen" type="checkbox">This is an open network</label></div>
+<button id="meshSetupSave" type="submit">Save lamp settings</button>
+</fieldset></form>
+<button id="meshSetupRecover" type="button" class="secondary" hidden>Check setup</button>
+<button id="meshSetupCancel" type="button" class="text-button">Cancel setup</button>
+</section>
+<div id="lampList" class="lamp-list">
+</div>
+<p class="micro-copy">Group power controls the coordinator and its followers. Lamp power controls only that lamp; turning off a follower pauses following.</p>
+<p id="emptyLamps" class="empty-state">Find lamps on your Wi-Fi, or connect a new lamp below. Your saved lamps stay here between visits.</p>
+<details id="addLamp" class="panel connection-panel">
+<summary>Connect a lamp</summary>
+<form id="wifiConnect">
+<label for="address">Lamp address</label>
+<input id="address" placeholder="coollamp-50b9ac.local" autocapitalize="none" autocomplete="off" required>
+<label for="password">Lamp access password</label>
+<input id="password" type="password" autocomplete="current-password">
+<p class="hint">New lamps use coollamp. If changed, use your chosen lamp password. Saved securely on this phone.</p>
+<button>Connect over Wi-Fi</button>
+</form>
+  <div class="connection">
+<button id="reconnect" hidden>Reconnect to my lamp</button>
+<button id="connect">Find a lamp flashing blue</button>
+<button id="disconnect" class="secondary" hidden>Disconnect</button>
+</div>
+<p class="hint">For a new Bluetooth pairing, hold the knob for six seconds until the lamp flashes blue.</p>
+</details>
+<section id="pairingRecovery" class="panel recovery-panel" hidden aria-labelledby="pairingRecoveryTitle">
+<p class="eyebrow">BLUETOOTH PAIRING</p>
+<h3 id="pairingRecoveryTitle">Clear the old phone pairing</h3>
+<p id="pairingRecoverySteps" class="hint"></p>
+<button id="repairPairing" hidden>Remove old pairing &amp; try again</button>
+<button id="openBluetoothSettings" class="secondary" hidden>Open Bluetooth settings</button>
+<button id="dismissPairingRecovery" class="text-button">Done</button>
+</section>
+</section>
+<section id="page-groups" hidden>
+  <div class="section-title"><div><p class="eyebrow">A ROOM IN RHYTHM</p><h2 tabindex="-1">Groups</h2></div><button id="refreshAllGroups" type="button" class="secondary compact">Refresh</button></div>
+  <p class="hint">One coordinator per group. Each lamp belongs to one group at a time. Manage the room without switching the lamp you’re controlling.</p>
+  <p id="groupsInventoryStatus" class="hint" role="status" aria-live="polite">Available lamps refresh in the background.</p>
+  <div id="groupsList" class="room-groups"></div>
+  <section class="panel"><p class="eyebrow">YOUR OWN LIGHT</p><h3>Ungrouped lamps</h3><div id="ungroupedLamps" class="group-lamp-list"></div><p id="ungroupedEmpty" class="hint">No independent lamps found yet.</p></section>
+  <details id="groupsUnavailable" class="panel"><summary>Other lamps <span id="groupsUnavailableCount" class="small-badge">0</span></summary><div id="groupsUnavailableList" class="group-lamp-list"></div></details>
+  <p id="groupsFeedback" class="hint" role="status" aria-live="polite"></p>
+  <section id="globalGroupEditor" hidden aria-labelledby="globalGroupEditorTitle"><div class="section-title"><div><p class="eyebrow">SHARED LIGHT & SOUND</p><h3 id="globalGroupEditorTitle">Group effects</h3></div><button id="addGroupEditorLamps" type="button" class="secondary">Add lamps</button><button id="closeGroupEditor" type="button" class="text-button">Close</button></div><p id="globalGroupEditorStatus" class="hint" role="status"></p><div id="groupLightingControls"></div></section>
+  <details id="groupRecovery" class="panel group-recovery"><summary>Advanced · selected lamp recovery</summary><p class="hint">Use a group code only when normal group discovery cannot help. These controls apply to the lamp selected through its card.</p><div id="groupRecoveryContent"></div></details>
+</section>
+<section id="page-light" hidden>
+<div class="section-title">
+<div>
+<p class="eyebrow" id="lampRoom">YOUR LAMP</p>
+<h2 id="lampTitle" tabindex="-1">Choose a lamp</h2>
+</div>
+<button type="button" data-goto="lamps" class="text-button compact">Change lamp</button>
+</div>
+<section class="light-hero" aria-label="Power and brightness">
+<section class="power-panel" aria-label="Lamp power">
+<button id="power" type="button" aria-pressed="false" disabled>Turn on</button>
+<p id="powerHint" class="hint">Connect to a lamp to control its power.</p>
+</section>
+<div id="lampArt" class="lamp-art" aria-hidden="true"></div>
+<div class="hero-meta">
+<span id="lightModeBadge" class="small-badge">Choose an effect</span>
+<span id="powerState" class="hint">Not connected</span>
+</div>
+<div id="lightControls" class="hero-brightness">
+        <p class="section-kicker">LIGHT</p>
+        <label for="brightness">Brightness <output id="brightnessValue">39%</output>
+</label>
+        <input id="brightness" type="range" min="1" max="255" value="100" aria-describedby="brightnessHelp">
+        <div class="range-captions">
+<span>Soft</span>
+<span>Luminous</span>
+</div>
+        <p class="micro-copy" id="brightnessHelp">Shared lamp brightness. Group followers follow the coordinator’s brightness.</p>
+      </div>
+</section>
+<aside id="lightEmpty" class="empty-state">
+<h3>Your light starts here</h3>
+<p>Connect to a lamp to explore its effects, colors and sound response.</p>
+<button type="button" data-goto="lamps">Choose a lamp</button>
+</aside>
+  <aside id="syncBanner" class="sync-banner" hidden>
+<div>
+<p class="eyebrow">CONNECTED LIGHT</p>
+<p id="syncBannerText">
+</p>
+</div>
+<button id="manageSync" class="secondary compact">Manage group</button>
+</aside>
+
+  <section id="groupScenePane" class="panel group-scene-pane" hidden aria-labelledby="groupSceneTitle">
+    <div class="section-title">
+<div>
+<p class="eyebrow">LIGHT ACROSS THE ROOM</p>
+<h3 id="groupSceneTitle" tabindex="-1">Group scenes</h3>
+</div>
+<span id="groupScenePosition" class="hint">
+</span>
+</div>
+    <p id="groupSceneDescription" class="hint">
+</p>
+    <p id="groupSceneWaiting" class="hint" hidden>Join a second lamp to see the scene. Each lamp needs firmware 1.8.0 or newer.</p>
+    <details id="groupSceneLibrary" class="scene-library">
+<summary>Explore group scenes <span id="sceneLibraryCount" class="summary-detail">18 scenes</span>
+</summary>
+<input id="sceneSearch" type="search" placeholder="Search group scenes" aria-label="Search group scenes">
+<div id="groupSceneChoices" class="group-scene-choices" role="group" aria-label="Group scenes">
+</div>
+<p id="sceneSearchEmpty" class="hint" hidden>No scenes match. Try another name.</p>
+</details>
+    <fieldset id="groupSceneFields">
+<legend class="sr-only">Group scene appearance</legend>
+      <label for="groupSceneSpeed">
+<span id="groupSceneSpeedLabel">Travel speed</span> <output id="groupSceneSpeedValue">
+</output>
+</label>
+<input id="groupSceneSpeed" type="range" min="1" max="100" value="50">
+      <label for="groupSceneIntensity">Scene brightness <output id="groupSceneIntensityValue">
+</output>
+</label>
+<input id="groupSceneIntensity" type="range" min="0" max="100" value="85">
+      <div class="group-scene-colors">
+<label>First color<input id="groupScenePrimary" type="color" value="#46dcff">
+</label>
+<label>Second color<input id="groupSceneSecondary" type="color" value="#ff41aa">
+</label>
+</div>
+      <button id="applyGroupScene" type="button">Apply scene settings</button>
     </fieldset>
+    <fieldset id="groupSceneAudio" hidden>
+<legend>Shared sound response</legend>
+      <label for="groupAudioGain">Sensitivity <output id="groupAudioGainValue">
+</output>
+</label>
+<input id="groupAudioGain" type="range" min="1" max="64">
+      <label for="groupAudioGate">Quiet cutoff <output id="groupAudioGateValue">
+</output>
+</label>
+<input id="groupAudioGate" type="range" min="0" max="1024">
+      <label for="groupAudioScale">Contrast <output id="groupAudioScaleValue">
+</output>
+</label>
+<input id="groupAudioScale" type="range" min="100" max="400">
+      <p class="micro-copy">Tune the coordinator’s microphone. Shared with its other audio effects; followers use this sound response.</p>
+      <button id="applyGroupAudio" type="button">Apply shared sound response</button>
+    </fieldset>
+    <p id="groupSceneFeedback" class="hint" role="status">
+</p>
+  </section>
+  <fieldset id="controls" disabled>
+<legend class="sr-only">Light & effects</legend>
+    <details id="effectLibrary" class="effect-library">
+<summary>Change effect <span id="libraryCount" class="summary-detail">Explore the collection</span>
+</summary>
+    <div class="section-title">
+<h3 class="effects-heading">Find your next mood</h3>
+</div>
+<input id="effectSearch" type="search" placeholder="Search effects" aria-label="Search effects">
+<div id="effectCategories" class="chips" role="group" aria-label="Effect categories">
+<button type="button" data-category="all" aria-pressed="true">All</button>
+<button type="button" data-category="favorites" aria-pressed="false">Favorites</button>
+<button type="button" data-category="calm" aria-pressed="false">Calm</button>
+<button type="button" data-category="fire" aria-pressed="false">Fire</button>
+<button type="button" data-category="color" aria-pressed="false">Color</button>
+<button type="button" data-category="audio" aria-pressed="false" hidden>Audio</button>
+</div>
+<div class="chips style-effect-filters" role="group" aria-label="Lamp design recommendations">
+<button type="button" data-style-filter="all" aria-pressed="true">All effects</button>
+<button type="button" data-style-filter="recommended" aria-pressed="false">For this style</button>
+</div>
+<p id="styleEffectsHint" class="micro-copy"></p>
+<p id="currentEffect" class="hint">
+</p>
+<div id="effectGrid" class="effect-grid" role="group" aria-label="Choose an effect">
+</div>
+<select id="effect" hidden aria-hidden="true" tabindex="-1">
+</select>
+    </details>
+    <section id="effectPane" class="effect-pane" aria-labelledby="effectTitle" hidden>
+      <div class="effect-heading">
+<div>
+<p id="effectFamily" class="eyebrow">LIGHT STUDIO</p>
+<h2 id="effectTitle" tabindex="-1">Your effect</h2>
+</div>
+<button id="favoriteEffect" class="favorite-button secondary" aria-pressed="false" aria-label="Favorite this effect">♡</button>
+</div>
+      <p id="effectDescription" class="effect-description">
+</p>
+      <div id="effectTabs" class="effect-tabs" role="tablist" aria-label="Effect settings">
+        <button id="effect-tab-look" type="button" role="tab" data-effect-tab="look" aria-controls="effectBody" aria-selected="true">Color</button>
+        <button id="effect-tab-motion" type="button" role="tab" data-effect-tab="motion" aria-controls="effectBody" aria-selected="false" tabindex="-1">Motion</button>
+        <button id="effect-tab-sound" type="button" role="tab" data-effect-tab="sound" aria-controls="effectBody" aria-selected="false" tabindex="-1" hidden>Sound</button>
+      </div>
+      <div id="effectBody" role="tabpanel" aria-labelledby="effect-tab-look">
+
+      <div id="colorControls" class="control-section" hidden>
+        <div class="section-title">
+<p class="section-kicker">PALETTE</p>
+<span id="paletteState" class="small-badge">Original</span>
+</div>
+        <label for="color" id="primaryColorLabel">Primary color</label>
+<input id="color" type="color" value="#ff3c6e">
+        <p id="colorHint" class="hint">
+</p>
+      <div class="palette-options">
+<label class="switch-row">
+<span>Two-color palette</span>
+<input id="dual" type="checkbox" role="switch">
+</label>
+<div id="secondaryColorRow">
+<label for="secondaryColor" id="secondaryColorLabel">Secondary color</label>
+<input id="secondaryColor" type="color" value="#23a0ff">
+</div>
+</div>
+</div>
+      <p id="colorUpgrade" class="hint" hidden>Update the lamp firmware to unlock custom colors.</p>
+      <section id="vuControls" class="control-section" hidden>
+        <div class="control-heading">
+<span class="section-kicker">METER COLORS</span>
+<span class="small-badge">Fixed height zones</span>
+</div>
+        <div id="vuPreview" class="vu-preview" aria-hidden="true">
+</div>
+        <fieldset id="vuFields">
+<legend class="sr-only">VU meter zone colors</legend>
+          <label class="vu-zone" for="vuLow">
+<span>Low <small>0–65%</small>
+</span>
+<input id="vuLow" type="color" value="#00ff00">
+</label>
+          <label class="vu-zone" for="vuMid">
+<span>Mid <small>65–80%</small>
+</span>
+<input id="vuMid" type="color" value="#ffff00">
+</label>
+          <label class="vu-zone" for="vuPeak">
+<span>Peak <small>80–100%</small>
+</span>
+<input id="vuPeak" type="color" value="#ff0000">
+</label>
+          <button id="applyVu" type="button">Save meter colors</button>
+          <button id="resetVu" class="text-button" type="button">Restore green / yellow / red</button>
+        </fieldset>
+        <p id="vuFeedback" class="hint" role="status">
+</p>
+      </section>
+      <section id="fountainControls" class="control-section" hidden>
+        <div class="control-heading">
+<span class="section-kicker">FREQUENCY COLORS</span>
+<span class="small-badge">Three independent bands</span>
+</div>
+        <div id="fountainPreview" class="vu-preview" aria-hidden="true">
+</div>
+        <fieldset id="fountainFields">
+<legend class="sr-only">Fountain band colors</legend>
+          <label class="vu-zone" for="fountainLow">
+<span>Bass <small>Low frequencies</small>
+</span>
+<input id="fountainLow" type="color" value="#ff4100">
+</label>
+          <label class="vu-zone" for="fountainMid">
+<span>Midrange <small>Middle frequencies</small>
+</span>
+<input id="fountainMid" type="color" value="#00e682">
+</label>
+          <label class="vu-zone" for="fountainPeak">
+<span>Treble <small>High frequencies</small>
+</span>
+<input id="fountainPeak" type="color" value="#4b1eff">
+</label>
+          <button id="applyFountain" type="button">Save fountain colors</button>
+          <button id="resetFountain" class="text-button" type="button">Restore frequency colors</button>
+        </fieldset>
+        <p id="fountainFeedback" class="hint" role="status">
+</p>
+      </section>
+      <fieldset id="effectOptions" hidden disabled>
+<legend class="sr-only">Effect settings</legend>
+
+        <div id="motionControls" class="control-section">
+<p class="section-kicker">MOVEMENT</p>
+<label for="speed">
+<span id="speedLabel">Motion speed</span> <output id="speedValue">50%</output>
+</label>
+<input id="speed" type="range" min="1" max="100" value="50">
+<div class="range-captions">
+<span>Slow</span>
+<span>Fast</span>
+</div>
+<p id="speedHint" class="hint">
+</p>
+</div>
+        <div id="intensityControls" class="control-section">
+<label for="intensity">
+<span id="intensityLabel">Effect glow</span> <output id="intensityValue">100%</output>
+</label>
+<input id="intensity" type="range" min="0" max="100" value="100">
+<p id="intensityHint" class="hint">
+</p>
+</div>
+      </fieldset>
+      <div id="effectAudio" class="control-section audio-section" hidden>
+        <div class="section-title">
+<p class="section-kicker">AUDIO RESPONSE</p>
+<span class="small-badge">Shared</span>
+</div>
+        <p class="hint">Tune once. Every audio effect follows.</p>
+        <p id="audioConnectionHint" class="hint" role="status">
+</p>
+        <fieldset id="audioTuning" disabled>
+<legend class="sr-only">Shared audio tuning</legend>
+          <label for="audioGain">Sensitivity <output id="audioGainValue">8</output>
+</label>
+<input id="audioGain" type="range" min="1" max="64" value="8">
+<p class="micro-copy">Amplify quieter sounds.</p>
+          <label for="audioGate">Quiet cutoff <output id="audioGateValue">8</output>
+</label>
+<input id="audioGate" type="range" min="0" max="1024" value="8">
+<p class="micro-copy">Raise to ignore room noise.</p>
+          <label for="audioScale">Contrast <output id="audioScaleValue">1.00×</output>
+</label>
+<input id="audioScale" type="range" min="100" max="400" step="5" value="100">
+<p class="micro-copy">Scale factor: deeper darkness for quiet sounds, full brightness for loud ones.</p>
+          <button id="applyAudio" type="button">Apply to all audio effects</button>
+        </fieldset>
+        <p id="audioFeedback" class="hint" role="status" aria-live="polite">
+</p>
+      </div>
+      <button id="resetColor" class="text-button" type="button">Restore effect defaults</button>
+      </div>
+    </section>
     <button id="save" class="secondary">Use these settings at startup</button>
-    <p class="hint">Changes are live. Save to remember brightness, startup effect, and each effect’s colors, speed, and intensity after a restart.</p>
+    <button id="saveAppearance" class="secondary" hidden>Remember this effect’s tuning</button>
+    <p id="appearanceSaveStatus" class="hint" role="status" hidden></p>
+    <button id="reconcileApp2" type="button" class="secondary" hidden>Check the last unconfirmed change</button>
+    <button id="retireApp2" type="button" class="secondary" hidden>Continue from the lamp’s current state</button>
+    <p class="hint save-hint">Remembers the current effect, lamp brightness and your effect customizations. Audio tuning saves separately.</p>
   </fieldset>
-</section><section id="page-settings" hidden><h2>Lamp settings</h2><p id="settingsConnection" class="hint">Connect to a lamp to manage settings.</p>
-<form id="identityForm" class="panel"><h3>Make it yours</h3><label for="lampName">Lamp name</label><input id="lampName" maxlength="48" required><label for="room">Room</label><input id="room" maxlength="48"><button id="saveIdentity">Save name & room</button><button id="identify" type="button" class="secondary">Identify lamp</button><p class="hint">Rooms are saved on this phone. Identify flashes the lamp white.</p></form>
-<details class="panel"><summary>Wi-Fi & advanced settings</summary><p class="hint" id="wifiSettingsHint">Connect over Wi-Fi to manage these settings. For first-time setup, hold the knob for three seconds, join its hotspot, then connect to 192.168.4.1 here.</p><fieldset id="networkSettings" disabled><form id="networkForm">
-<button id="scanWifi" type="button" class="secondary">Find Wi-Fi networks</button><label for="networks">Nearby networks</label><select id="networks"><option value="">Choose a network or enter its name below</option></select><label for="ssid">Network name</label><input id="ssid" maxlength="32" autocomplete="off"><label for="wifiPassword">Wi-Fi password</label><input id="wifiPassword" type="password" maxlength="63" autocomplete="new-password"><label class="toggle"><input id="openNetwork" type="checkbox"> Password-free network</label><label class="toggle"><input id="forgetWifi" type="checkbox"> Forget saved Wi-Fi</label>
-<label for="leds">LED count</label><input id="leds" type="number" min="1" max="1024" required><label for="milliamps">Power limit (mA)</label><input id="milliamps" type="number" min="100" max="20000" required><label for="startupMode">Startup effect</label><select id="startupMode"></select><label for="startupBrightness">Startup brightness (1–255)</label><input id="startupBrightness" type="number" min="1" max="255" required><label for="adminPassword">New lamp access password</label><input id="adminPassword" type="password" minlength="8" maxlength="63" autocomplete="new-password"><p class="hint">Leave passwords blank to keep them. Saving these settings restarts the lamp.</p><button>Save & restart lamp</button></form><button id="pairingStatus" class="secondary">Check pairing status</button><button id="forgetPhones" class="secondary">Forget paired phones</button></fieldset></details>
-  <fieldset id="firmwareControls" disabled><legend>Lamp firmware</legend>
-    <p>Installed: <strong id="firmwareVersion">Connect to view</strong></p>
-    <p id="firmwareStatus" role="status"></p>
-    <label><input id="autoUpdate" type="checkbox"> Install updates automatically</label>
+<section id="savedLooks" class="panel saved-looks" hidden aria-label="Saved looks"></section>
+<details id="rotationPane" class="panel playback-pane" hidden>
+<summary>Effect rotation <span id="rotationBadge" class="small-badge">Off</span>
+</summary>
+    <p class="hint">A changing light show, even when the app is closed. Each effect keeps its own colors and motion settings.</p>
+    <form id="rotationForm">
+<fieldset id="rotationFields">
+<legend class="sr-only">Effect rotation</legend>
+      <label class="switch-row">Rotate effects automatically<input id="rotationEnabled" type="checkbox">
+</label>
+      <label for="rotationOrder">Play order</label>
+<select id="rotationOrder">
+<option value="random">Random · no immediate repeats</option>
+<option value="sequential">Sequential · catalog order</option>
+</select>
+      <label for="rotationCategory">Include</label>
+<select id="rotationCategory">
+<option value="0">All available effects</option>
+<option value="1">Light effects only</option>
+<option value="2">Audio effects only</option>
+</select>
+      <div class="playback-interval">
+<div>
+<label for="rotationInterval">Change every</label>
+<input id="rotationInterval" type="number" min="1" max="86400" step="1" value="30" required inputmode="numeric">
+</div>
+<div>
+<label for="rotationUnit">Unit</label>
+<select id="rotationUnit">
+<option value="1">Seconds</option>
+<option value="60">Minutes</option>
+</select>
+</div>
+</div>
+      <p class="hint">5 seconds to 24 hours. Pauses while powered off, in LED setup, or displaying a group scene. In a group, configure rotation on the controller with Mirror effects selected.</p>
+      <button>Save rotation</button>
+    </fieldset>
+</form>
+<button id="checkRotation" type="button" class="secondary" hidden>Check rotation status</button>
+<p id="rotationFeedback" class="hint" role="status">
+</p>
+  </details>
+<aside id="defaultPasswordNotice" class="sync-banner daily-maintenance-note" hidden>
+<div><p class="eyebrow">MAKE IT YOURS</p><p>This lamp still uses its factory setup password. Choose your own password for its hotspot and Wi-Fi controls.</p></div>
+<button id="changeDefaultPassword" class="secondary compact">Change password</button>
+</aside>
+</section>
+<section id="page-settings" hidden>
+<button id="v2ScopeButton" data-v2="choose-light" class="v2-scope-button" hidden>Choose a lamp</button>
+<div class="section-title"><div id="settingsLampHeading"><p class="eyebrow">YOUR LAMP</p><h2 tabindex="-1">Lamp settings</h2></div><button type="button" data-goto="lamps" class="text-button compact">All lamps</button></div>
+<p class="page-intro">Lighting and settings for this lamp.</p>
+<span id="connectionBadge" class="badge">Not connected</span>
+<p id="settingsConnection" class="hint">Connect to a lamp to manage settings.</p>
+<section id="settingsRecovery" class="panel" hidden role="status" aria-live="polite"><h3 id="settingsRecoveryTitle">Reconnecting to your lamp</h3><p id="settingsRecoveryHint" class="hint">We’re finding the best available connection.</p><button id="settingsRecoveryRetry" type="button" class="secondary" hidden>Try reconnecting</button></section>
+<section id="settingsUpdate" class="panel settings-update" hidden>
+<div class="settings-update-heading"><span id="settingsUpdateArt" class="settings-update-art" aria-hidden="true"></span><div><h3 id="settingsUpdateTitle">Updating your lamp</h3><p id="settingsUpdatePercent" class="settings-update-percent" aria-hidden="true"></p><p id="settingsUpdateSource" class="hint" hidden></p></div></div>
+<p id="settingsUpdateMessage" role="status" aria-live="polite" aria-atomic="true"></p>
+<progress id="settingsUpdateProgress" max="100" aria-label="Lamp update progress"></progress>
+<p id="settingsUpdateHint" class="hint">Keep your lamp powered.</p>
+</section>
+<div class="settings-navigation" role="group" aria-label="Settings sections">
+<button type="button" data-settings-section="lighting" aria-pressed="true">Lighting</button>
+<button type="button" data-settings-section="overview" aria-pressed="false">General</button>
+<button type="button" data-settings-section="design" aria-pressed="false">Design</button>
+<button type="button" data-settings-section="hardware" aria-pressed="false">Hardware</button>
+<button type="button" data-settings-section="network" aria-pressed="false">Wi-Fi</button>
+<button type="button" data-settings-section="updates" aria-pressed="false">Updates</button>
+</div>
+<p id="settingsHint" class="hint" hidden></p>
+<div id="settingsLighting"></div>
+<section id="lampGroupLighting" class="panel" data-settings-panel="lighting" hidden><p class="eyebrow">CONNECTED LIGHT</p><h3 id="lampGroupLightingTitle">Lighting belongs to its group</h3><p id="lampGroupLightingHint" class="hint"></p><button id="openLampGroupLighting" type="button">Open group controls</button><button id="connectLampLightingWifi" type="button" class="secondary" hidden>Connect over Wi-Fi</button></section>
+<section id="lampSummary" class="device-summary" data-settings-panel="overview">
+<div>
+<span>Firmware</span>
+<strong id="summaryVersion">—</strong>
+</div>
+<div>
+<span>Strip length</span>
+<strong id="summaryLeds">—</strong>
+</div>
+<div>
+<span>Connection</span>
+<strong id="summaryTransport">—</strong>
+</div>
+</section>
+<form id="identityForm" class="panel identity-panel" data-settings-panel="overview">
+<h3>Name & location</h3>
+<label for="lampName">Lamp name</label>
+<input id="lampName" maxlength="48" required>
+<label for="room">Room</label>
+<input id="room" maxlength="48">
+<details id="networkNameDetails" class="network-name-details">
+<summary><span>Name shown in your router</span><span id="networkNameSummary" class="summary-detail">Open to view</span></summary>
+<p class="hint">This helps you recognize the lamp in your router.</p>
+<label class="toggle" for="networkNameAutomatic"><input id="networkNameAutomatic" type="checkbox" checked> Use lamp name automatically</label>
+<div id="customNetworkName" hidden>
+<label for="networkName">Custom router name</label>
+<input id="networkName" maxlength="48" autocomplete="off" autocapitalize="none" spellcheck="false">
+</div>
+<p class="router-name-preview">Shown as <strong id="networkNamePreview">—</strong></p>
+<p id="networkNameFeedback" class="hint setup-activity" role="status" aria-live="polite" aria-atomic="true"></p>
+<button id="applyNetworkName" type="button" class="secondary" hidden>Update router name</button>
+<p id="routerNameCaveat" class="hint" hidden>The lamp will restart and reconnect. Some routers take a few minutes to update or choose their own label.</p>
+</details>
+<button id="saveIdentity" disabled>Save name & room</button>
+<p id="identitySaveFeedback" class="hint setup-activity" role="status" aria-live="polite" aria-atomic="true"></p>
+<button id="identify" disabled type="button" class="secondary">Identify lamp</button>
+<p class="hint">Rooms are saved on this phone. Identify flashes the lamp white.</p>
+</form>
+<form id="lampStyleForm" class="panel lamp-style-panel" data-settings-panel="design">
+<h3>Lamp design</h3>
+<p class="hint">The physical shape supplies its card illustration and optional effect recommendations.</p>
+<p id="lampStyleReadOnly" hidden></p>
+<fieldset id="lampStyleFields" disabled>
+<legend class="sr-only">Physical lamp design</legend>
+<div class="lamp-style-choice"><div id="lampStylePreview" aria-hidden="true"></div><div><label for="lampStyle">Physical style</label>
+<select id="lampStyle"><option value="unspecified">Not specified</option><option value="helix">Helix</option><option value="large-helix">Large helix</option><option value="corkscrew">Corkscrew</option><option value="edison">Edison</option><option value="sonata">Sonata</option></select></div></div>
+<button id="saveLampStyle" type="submit">Save lamp design</button>
+</fieldset>
+<p id="lampStyleScope" class="hint">Connect to a lamp to choose its physical design.</p>
+<p id="lampStyleFeedback" class="hint setup-activity" role="status" aria-live="polite" aria-atomic="true"></p>
+<button type="button" class="secondary" data-settings-section="hardware">LED count & strip setup</button>
+</form>
+<section class="panel sync-panel" aria-labelledby="syncTitle" data-settings-panel="groups">
+  <div class="section-title">
+<div>
+<p class="eyebrow">BETTER TOGETHER</p>
+<h3 id="syncTitle">Lamp groups</h3>
+</div>
+<span class="sync-orbit" aria-hidden="true">◉</span>
+</div>
+  <p class="hint">One lamp leads. The others share its effect, colors and sound, each shaped to its own strip.</p>
+<button type="button" data-goto="groups">Manage all groups</button>
+  <p id="syncStatus" class="sync-status" role="status">Connect over Wi-Fi to firmware with lamp groups.</p>
+<button id="refreshGroupCoordinators" type="button" class="secondary compact">Refresh coordinators</button>
+<p id="groupJoinEligibility" class="hint"></p>
+  <fieldset id="syncFields" disabled>
+<legend class="sr-only">Group configuration</legend>
+    <div id="syncJoin">
+<h4>Join a coordinator</h4>
+<div id="syncPeers" class="sync-peers"></div>
+<p class="hint" id="syncDiscoveryHint">Coordinators are checked in the background. Choose Join without switching lamps.</p>
+<p class="hint">Joining saves this lamp’s group settings. Shared light starts when the lamps can reach the coordinator over Wi-Fi or their nearby radio link.</p>
+<details id="syncJoinAdvanced" class="group-join-advanced">
+<summary>Advanced · join with a group code</summary>
+<form id="syncJoinForm">
+<label for="syncJoinCode">Coordinator’s group code</label>
+<input id="syncJoinCode" placeholder="CL1-…" autocapitalize="none" autocomplete="off" spellcheck="false" required>
+<button>Join this group</button>
+</form>
+</details>
+</div>
+    <div id="syncIndependent">
+<button id="createSync" type="button">Use this lamp as coordinator</button>
+<p class="hint">For audio effects, choose a lamp with a microphone. Up to eight lamps can follow.</p>
+</div>
+    <div id="syncCoordinator" hidden>
+<button id="showSyncCode" type="button" class="secondary">Show group code</button>
+<div id="syncCodeArea" hidden>
+<label for="syncCode">Share with lamps you want to join</label>
+<textarea id="syncCode" readonly rows="3" spellcheck="false">
+</textarea>
+<button id="copySyncCode" type="button" class="secondary compact">Copy code</button>
+<p class="hint">This code grants control of the group. It stays hidden until you ask to share it.</p>
+</div>
+</div>
+    <div id="syncFollower" hidden>
+<p class="hint" id="syncLeaderName">
+</p>
+<button id="pauseSync" type="button" class="secondary">Pause on this lamp</button>
+<button id="resumeSync" type="button">Resume following</button>
+</div>
+    <section id="groupOrderPane" hidden>
+<h4>Lamp order</h4>
+<p class="hint">Arrange lamps from left to right. Offline positions stay reserved. Group scenes travel through this order.</p>
+<ol id="groupOrder" class="group-order">
+</ol>
+</section>
+    <button id="leaveSync" type="button" class="text-button" hidden>Leave group</button>
+  </fieldset>
+<p id="syncFeedback" class="hint" role="status">
+</p>
+</section>
+<dialog id="groupCoordinatorPasswordDialog" aria-labelledby="groupCoordinatorPasswordTitle">
+<h2 id="groupCoordinatorPasswordTitle">Coordinator access</h2>
+<p class="hint">Enter this coordinator’s lamp access password. We verify it before joining and save it securely on this phone.</p>
+<form id="groupCoordinatorPasswordForm">
+<label for="groupCoordinatorPassword">Lamp access password</label>
+<input id="groupCoordinatorPassword" type="password" autocomplete="current-password" required>
+<p id="groupCoordinatorPasswordFeedback" class="hint" role="status"></p>
+<div class="dialog-actions">
+<button id="cancelGroupCoordinatorPassword" type="button" class="secondary">Cancel</button>
+<button type="submit">Save &amp; join</button>
+</div>
+</form>
+</dialog>
+<fieldset id="networkSettings" disabled class="settings-container">
+<form id="networkForm" class="panel" data-settings-panel="network">
+<div class="section-title">
+<div>
+<p class="eyebrow">STAY CONNECTED</p>
+<h3>Wi-Fi & security</h3>
+</div>
+</div>
+<p class="hint" id="wifiSettingsHint">Connect over Bluetooth to set up home Wi-Fi, or use a Wi-Fi connection to manage network and security settings.</p>
+<p id="wifiSetupFeedback" class="hint setup-activity" role="status" aria-live="polite" aria-atomic="true"></p>
+<div id="savedWifiSummary" class="saved-wifi-summary" hidden>
+<div class="saved-wifi-row"><span id="savedWifiSignal" class="lamp-connection lamp-wifi" role="img" aria-label="Wi-Fi status unknown"></span><div><p class="hint">Network name</p><strong id="savedWifiName"></strong><p id="savedWifiConnection" class="hint"></p></div></div>
+<button id="reconfigureWifi" type="button" class="secondary">Reconfigure Wi-Fi</button>
+</div>
+<section id="wifiConnectionCare" class="connection-care" hidden aria-labelledby="wifiConnectionCareTitle">
+<h3 id="wifiConnectionCareTitle">Connection</h3>
+<p id="wifiConnectionCareMessage" class="setup-activity" role="status" aria-live="polite" aria-atomic="true"></p>
+<p id="wifiConnectionCareDetail" class="hint"></p>
+<button id="improveWifiConnection" type="button">Improve connection</button>
+<button id="checkWifiWithBluetooth" type="button" class="secondary" hidden>Use Bluetooth</button>
+</section>
+<div id="wifiNetworkEditor">
+<button id="scanWifi" type="button" class="secondary">Find Wi-Fi networks</button>
+<label for="networks">Nearby networks</label>
+<select id="networks">
+<option value="">Choose a network or enter its name below</option>
+</select>
+<label for="ssid">Network name</label>
+<input id="ssid" maxlength="32" autocomplete="off">
+<label for="wifiPassword">Wi-Fi password</label>
+<div class="password-field">
+<input id="wifiPassword" type="password" maxlength="63" autocomplete="new-password">
+<button id="toggleWifiPassword" type="button" class="password-toggle" aria-label="Show Wi-Fi password" aria-controls="wifiPassword" aria-pressed="false">
+<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/><path data-password-slash d="m3 3 18 18" hidden/></svg>
+</button>
+</div>
+<label class="toggle">
+<input id="openNetwork" type="checkbox"> Password-free network</label>
+<label class="toggle">
+<input id="forgetWifi" type="checkbox"> Forget saved Wi-Fi</label>
+<button id="saveWifi">Save & restart lamp</button>
+<button id="cancelWifiEdit" type="button" class="secondary" hidden>Keep current Wi-Fi</button>
+</div>
+</form>
+<form id="wifiSecurityControls" class="panel" data-settings-panel="network">
+<h3>Lamp access password</h3>
+<p class="hint">This protects the lamp’s hotspot and Wi-Fi controls. It is separate from your home Wi-Fi password.</p>
+<label for="adminPassword">New lamp access password</label>
+<input id="adminPassword" type="password" minlength="8" maxlength="63" autocomplete="new-password">
+<button id="saveAccessPassword">Save access password</button>
+<p class="hint">Saving restarts this lamp. Your saved home Wi-Fi stays the same.</p>
+</form>
+<form id="hardwareForm" class="panel" data-settings-panel="hardware">
+<p class="eyebrow">BUILT FOR YOUR LAMP</p>
+<h3>Strip & startup</h3>
+<p class="hint">Set the strip length, power budget and the light your lamp wakes up to.</p>
+<p id="wholeStripGeometryHint" class="hint" hidden>Sonata’s effects follow the whole strip. There is no center point to set. Use Find the last LED to measure its strip length.</p>
+<label for="leds">LED count</label>
+<input id="leds" type="number" min="1" max="1024" required form="hardwareForm" inputmode="numeric">
+<label for="milliamps">Power limit (mA)</label>
+<input id="milliamps" type="number" min="100" max="20000" required form="hardwareForm" inputmode="numeric">
+<label for="startupMode">Startup effect</label>
+<select id="startupMode" form="hardwareForm">
+</select>
+<label for="startupBrightness">Startup brightness (1–255)</label>
+<input id="startupBrightness" type="number" min="1" max="255" required form="hardwareForm" inputmode="numeric">
+<button type="submit" form="hardwareForm">Save strip & startup · restart</button>
+</form>
+<section id="calibrationPane" class="panel calibration-pane" hidden aria-labelledby="calibrationTitle" data-settings-panel="hardware">
+  <p class="eyebrow">MAKE IT FIT</p>
+<h3 id="calibrationTitle">Find the last LED</h3>
+  <p class="hint">Move a single teal light to the physical end of the strip. The position of that LED becomes your strip length—no counting needed.</p>
+  <button id="startCalibration" type="button">Start LED setup</button>
+  <fieldset id="calibrationFields" hidden>
+<legend class="sr-only">LED position</legend>
+    <div class="calibration-readout">
+<span>LED position</span>
+<output id="calibrationPositionLabel" aria-live="polite">1</output>
+</div>
+    <label for="calibrationPosition">Move to LED</label>
+<input id="calibrationPosition" type="number" min="1" max="1024" value="1" inputmode="numeric">
+    <div class="calibration-steps">
+<button type="button" data-led-step="-10" class="secondary" aria-label="Back ten LEDs">−10</button>
+<button type="button" data-led-step="-1" class="secondary" aria-label="Previous LED">−1</button>
+<button type="button" data-led-step="1" class="secondary" aria-label="Next LED">+1</button>
+<button type="button" data-led-step="10" class="secondary" aria-label="Forward ten LEDs">+10</button>
+</div>
+    <p class="hint">Or turn the knob. If the light disappears past the end, move back until the last LED lights. Click the knob to save, or double-click to cancel. Setup cancels after 5 minutes without movement.</p>
+    <button id="saveCalibration" type="button">Save count & restart</button>
+<button id="cancelCalibration" type="button" class="text-button">Cancel setup</button>
+  </fieldset>
+<p id="calibrationFeedback" class="hint" role="status">
+</p>
+</section>
+<section id="geometrySettings" hidden data-settings-panel="hardware" class=" panel">
+<form id="motionPathForm" hidden>
+<h3>Animation path</h3>
+<label for="motionPath">How centered effects travel</label>
+<select id="motionPath"><option value="0">Meet at the center</option><option value="1">Use the whole strip</option></select>
+<p class="hint">Centered effects use two sides. Whole strip sends movement along the LED strip from one end to the other. Your saved center is kept for switching back. Group scenes and update progress keep the lamp’s physical height.</p>
+<button>Save animation path</button>
+</form>
+<form id="geometryForm">
+<h3>Effect center</h3>
+<label for="midpoint">Center after LED (0 = automatic)</label>
+<input id="midpoint" type="number" min="0" max="1023" value="0" required inputmode="numeric">
+<p class="hint">Count from the data-input end. The center lies between this LED and the next. Each side scales independently. Save LED-count changes first. If the strip gets shorter, the center is limited to its last boundary.</p>
+<button>Save center point</button>
+</form>
+<div id="centerHelper">
+<h3>Fine-tune the center</h3>
+<p class="hint">Show a blinking white marker, turn the knob to move it, then click once to save. Ten seconds without input restores normal lighting without saving.</p>
+<fieldset id="centerControls" disabled>
+<button id="startCenter" type="button" class="secondary">Fine-tune center</button>
+<p id="centerPosition" class="hint" hidden></p>
+<button id="saveCenter" type="button" hidden>Set this center</button>
+<button id="cancelCenter" type="button" class="text-button" hidden>Cancel adjustment</button>
+</fieldset>
+<p id="centerFeedback" class="hint" role="status" aria-live="polite"></p>
+</div>
+</section>
+<section id="audioSettings" hidden data-settings-panel="hardware" class=" panel">
+<form id="audioUseForm" hidden>
+<h3>Microphone input</h3>
+<label class="switch-row"><span>Use this lamp’s microphone</span><input id="audioEnabled" type="checkbox" role="switch"></label>
+<p class="hint">Turning this off stops local sound capture and keeps your tuning. Group lamps still follow their main lamp’s sound response. No audio recordings are saved or sent to the Internet; nearby group lamps share sound levels and rhythm.</p>
+<button id="saveAudioUse">Save sound setting</button>
+<p id="audioUseStatus" class="hint" role="status"></p>
+</form>
+<form id="audioForm">
+<h3>Microphone hardware</h3>
+<label class="switch-row">
+<span>Microphone installed</span>
+<input id="microphoneInstalled" type="checkbox" role="switch">
+</label>
+<p class="hint">This is a hardware setting for an installed microphone. Sound tuning is shared by this lamp’s audio effects; quiet sound does not prove a microphone is missing.</p>
+<button>Save hardware setting & restart</button>
+</form>
+</section>
+<section id="bluetoothManagement" class="panel" data-settings-panel="network">
+<h3>Bluetooth pairing</h3>
+<p class="hint">Hold the knob for six seconds to open pairing. Only forget paired phones when you want to remove their access.</p>
+<button id="pairingStatus" class="secondary">Check pairing status</button>
+<button id="forgetPhones" class="secondary">Forget paired phones</button>
+</section>
+</fieldset>
+<div id="wifiSetupActions" data-settings-panel="network" hidden>
+<button id="cancelWifiSetup" class="secondary" type="button" hidden>Cancel Wi-Fi setup</button>
+<button id="switchToWifi" class="secondary" type="button" hidden>Use Wi-Fi control</button>
+</div>
+  <fieldset id="firmwareControls" disabled data-settings-panel="updates" class="panel firmware-panel">
+<legend>Lamp firmware</legend>
+    <p>Installed: <strong id="firmwareVersion">Connect to view</strong>
+</p>
+    <p id="firmwareStatus" role="status">
+</p>
+    <label class="switch-row">
+<span>Install updates automatically</span><input id="autoUpdate" type="checkbox" role="switch"></label>
     <p class="hint">The lamp needs home Wi-Fi with internet access. Updates briefly pause the light and restart the lamp.</p>
     <button id="checkFirmware" class="secondary">Check for updates</button>
     <button id="installFirmware" disabled>Update now</button>
-  </fieldset>
-<button id="forgetLamp" class="text-button">Remove lamp from this phone</button><p class="hint">The setup webpage remains available by holding the knob for three seconds and opening 192.168.4.1 on its hotspot.</p></section></main><script type="module" src="/src/main.js"></script></body></html>
+  <progress id="firmwareProgress" max="100" value="0" hidden aria-label="Firmware update progress">
+</progress>
+</fieldset>
+<button id="connectBluetoothFirmware" type="button" class="secondary" data-settings-panel="updates">Connect over Bluetooth</button>
+<fieldset id="bluetoothFirmwareControls" class="panel firmware-panel" data-settings-panel="updates" disabled>
+<legend>Update through your phone</legend>
+<p id="bluetoothFirmwareHint" class="hint">Your phone downloads verified firmware using cellular data or Wi-Fi, then sends it over Bluetooth. The lamp does not need internet access. Requires firmware 1.11.0 or newer, installed once over Wi-Fi.</p>
+<button id="installBluetoothFirmware" type="button">Download &amp; update over Bluetooth</button>
+<button id="cancelBluetoothFirmware" type="button" class="secondary" hidden>Cancel transfer</button>
+<label class="switch-row"><span>Reinstall the current release</span><input id="reinstallBluetoothFirmware" type="checkbox"></label>
+<p id="bluetoothFirmwareStatus" class="hint" role="status">Connect to this lamp over Bluetooth to use phone updates.</p>
+<progress id="bluetoothFirmwareProgress" max="100" hidden aria-label="Bluetooth firmware transfer progress"></progress>
+</fieldset>
+<button id="forgetLamp" disabled class="text-button" data-settings-panel="overview"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" style="width:21px;height:21px;vertical-align:middle;margin-right:7px"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></svg>Remove lamp from this phone</button>
+<p id="bluetoothIdentity" class="hint" data-settings-panel="overview" hidden></p>
+<section class="panel recovery-panel" data-settings-panel="overview">
+<p class="eyebrow">START FRESH</p>
+<h3>Factory reset</h3>
+<p class="hint">Clear this lamp’s Wi-Fi, phone pairings, access password, name, effects and group settings. Its LED count, effect center, power limit and microphone hardware stay intact.</p>
+<button id="factoryReset" class="danger-button" disabled>Factory reset lamp</button>
+<p id="factoryResetHint" class="hint">Connect to the lamp to reset it.</p>
+</section>
+<p class="hint" data-settings-panel="overview">The setup webpage remains available by holding the knob for three seconds and opening 192.168.4.1 on its hotspot.</p>
+<details class="panel knob-guide" data-settings-panel="overview">
+<summary>Using the knob</summary>
+<dl>
+<dt>Turn</dt>
+<dd>Change effect.</dd>
+<dt>Click, then turn</dt>
+<dd>Adjust brightness.</dd>
+<dt>Double-click, then turn</dt>
+<dd>Choose a color.</dd>
+<dt>Triple-click</dt>
+<dd>Turn off. Single-click to turn back on.</dd>
+<dt>Hold 3 seconds</dt>
+<dd>Open Wi-Fi setup; connect to its hotspot and visit 192.168.4.1.</dd>
+<dt>Hold 6 seconds</dt>
+<dd>Open Bluetooth pairing.</dd>
+<dt>Hold 10 seconds, then release</dt>
+<dd>When the lamp flashes red, release to factory reset (firmware 1.9.1 or newer).</dd>
+</dl>
+</details>
+</section>
+</main>
+<dialog id="v2Dialog" class="v2-dialog" aria-label="Lamp setup and configuration"></dialog>
+<dialog id="factoryResetDialog" aria-labelledby="factoryResetTitle" aria-describedby="factoryResetDescription">
+<form method="dialog">
+<p class="eyebrow">START FRESH</p>
+<h2 id="factoryResetTitle">Reset this lamp?</h2>
+<p id="factoryResetDescription">All Wi-Fi, phone pairings, access password, name, effects and group settings will be cleared. Hardware settings stay intact. The lamp will restart and be removed from this app.</p>
+<p class="hint">After resetting, we’ll help you clear the phone’s old pairing so you can set the lamp up again.</p>
+<div class="dialog-actions"><button value="cancel" class="secondary" autofocus>Cancel</button><button value="reset" class="danger-button">Factory reset</button></div>
+</form>
+</dialog>
+<dialog id="wifiNetworksDialog" aria-labelledby="wifiNetworksTitle" aria-describedby="wifiNetworksDescription">
+<p class="eyebrow">SCAN COMPLETE</p>
+<h2 id="wifiNetworksTitle">Choose your network</h2>
+<p id="wifiNetworksDescription" class="hint">Select your 2.4 GHz home Wi-Fi network.</p>
+<div id="wifiNetworkChoices" class="wifi-network-choices"></div>
+<form method="dialog" class="dialog-actions"><button value="manual" class="secondary">Enter name manually</button><button value="cancel" class="text-button">Cancel</button></form>
+</dialog>
+<script type="module" src="/src/main.js">
+</script>
+</body>
+</html>

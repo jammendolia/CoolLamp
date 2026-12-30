@@ -1,0 +1,5 @@
+dist/
+verification-dist/
+.vite/
+.local/
+dev-service/.data/

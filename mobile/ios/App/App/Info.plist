@@ -10,8 +10,36 @@
     <array><string>_coollamp._tcp</string></array>
     <key>NSAppTransportSecurity</key>
     <dict><key>NSAllowsLocalNetworking</key><true/></dict>
+    <key>NSAccessorySetupKitSupports</key>
+    <array><string>Bluetooth</string></array>
+    <key>NSAccessorySetupSupports</key>
+    <array><string>Bluetooth</string></array>
+    <key>NSAccessorySetupBluetoothServices</key>
+    <array><string>7B610001-6E2B-4F3D-9A71-28E45C001001</string></array>
+    <key>NSAccessorySetupBluetoothNames</key>
+    <array><string>CoolLamp</string></array>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>CoolLamp uses Bluetooth to find, pair with, and control your lamp.</string>
+    <key>NSFaceIDUsageDescription</key>
+    <string>CoolLamp uses Face ID to confirm your account passkey when you sign in.</string>
+    <key>CoolLampHomePasskeyRPID</key>
+    <string>$(COOLLAMP_HOME_PASSKEY_RP_ID)</string>
+    <key>CoolLampStagingProviderTestProfiles</key>
+    <string>$(COOLLAMP_STAGING_PROVIDER_TEST_PROFILES)</string>
+    <key>CFBundleURLTypes</key>
+    <array><dict>
+        <key>CFBundleTypeRole</key><string>Editor</string>
+        <key>CFBundleURLName</key><string>com.coollamp.controller.account</string>
+        <key>CFBundleURLSchemes</key><array><string>coollamp-auth</string></array>
+    </dict></array>
+    <key>UIBackgroundModes</key>
+    <array>
+        <string>bluetooth-central</string>
+    </array>
+    <key>BGTaskSchedulerPermittedIdentifiers</key>
+    <array>
+        <string>com.coollamp.controller.firmware-transfer</string>
+    </array>
   <key>CAPACITOR_DEBUG</key>
 	<string>$(CAPACITOR_DEBUG)</string>
 	<key>CFBundleDevelopmentRegion</key>
