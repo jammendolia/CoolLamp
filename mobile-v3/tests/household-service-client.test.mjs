@@ -53,3 +53,86 @@ test('client restores a joined phone and reconciles a lost command response with
   assert.equal(reopened.state.view.devices[0].state.mode, 2);
   assert.equal(reopened.state.view.viewer.role, 'member');
 });
+
+test('account deletion sends only the session-bound confirmation and clears local access after success', async () => {
+  const persisted = [];
+  const requests = [];
+  const client = new HouseholdServiceClient({
+    baseUrl: 'https://staging-api.coollamp.us',
+    sessions: { write: async value => persisted.push(['session', value]) },
+    offlineView: { write: async value => persisted.push(['view', value]) },
+    fetch: async (url, options) => {
+      requests.push([url, options.method, options.headers.Authorization, JSON.parse(options.body)]);
+      return Response.json({ deleted: true, appleRevocation: 'manual-required' });
+    }
+  });
+  client.token = 'throwaway-session';
+  client.session = { account: { id: '1'.repeat(32) }, features: { accountDeletion: true } };
+  client.view = { home: { id: '2'.repeat(32) } };
+
+  assert.deepEqual(await client.deleteAccount(), { deleted: true, appleRevocation: 'manual-required', localCleared: true });
+  assert.deepEqual(requests, [['https://staging-api.coollamp.us/v1/auth/account/delete', 'POST', 'Bearer throwaway-session', { confirm: true }]]);
+  assert.deepEqual(client.state, { session: null, view: null, cachedView: false, signedIn: false });
+  assert.deepEqual(new Map(persisted), new Map([['session', ''], ['view', null]]));
+});
+
+test('an explicit account deletion refusal preserves the session; an unconfirmed outcome clears offline access', async () => {
+  let response;
+  const sessionWrites = [];
+  const client = new HouseholdServiceClient({
+    baseUrl: 'https://staging-api.coollamp.us',
+    sessions: { write: async value => sessionWrites.push(value) },
+    fetch: async () => { if (response) return response; throw Error('network disconnected'); }
+  });
+  client.token = 'throwaway-session';
+  client.session = { account: { id: '1'.repeat(32) }, features: { accountDeletion: true } };
+  response = Response.json({ code: 'sign-in-required', message: 'Confirm it’s you.' }, { status: 403 });
+  await assert.rejects(client.deleteAccount(), { code: 'sign-in-required' });
+  assert.equal(client.token, 'throwaway-session');
+  assert.deepEqual(sessionWrites, []);
+
+  response = null;
+  await assert.rejects(client.deleteAccount(), { code: 'account-delete-unconfirmed' });
+  assert.equal(client.token, '');
+  assert.deepEqual(sessionWrites, ['']);
+});
+
+test('a deletion response cannot sign out a different account opened while the request was in flight', async () => {
+  const sessions = [];
+  const client = new HouseholdServiceClient({
+    baseUrl: 'https://staging-api.coollamp.us',
+    sessions: { write: async value => sessions.push(value) },
+    fetch: async () => {
+      client.token = 'next-session';
+      client.session = { account: { id: '2'.repeat(32) }, features: { accountDeletion: true } };
+      return Response.json({ deleted: true });
+    }
+  });
+  client.token = 'throwaway-session';
+  client.session = { account: { id: '1'.repeat(32) }, features: { accountDeletion: true } };
+  await client.deleteAccount();
+  assert.equal(client.token, 'next-session');
+  assert.deepEqual(sessions, []);
+});
+
+test('pending physical lamp removal immediately discards cached shared access without losing sign-in', async () => {
+  const views = [];
+  const client = new HouseholdServiceClient({
+    baseUrl: 'https://staging-api.coollamp.us',
+    offlineView: { write: async view => views.push(view) },
+    fetch: async url => {
+      if (url.endsWith('/v1/session')) throw Error('network disconnected after revocation');
+      return Response.json({ code: 'account-delete-lamp-access-pending', message: 'Finish removing lamp access.' }, { status: 409 });
+    }
+  });
+  client.token = 'throwaway-session';
+  client.session = { account: { id: '1'.repeat(32) }, features: { accountDeletion: true } };
+  client.view = { home: { id: '2'.repeat(32) } };
+  client.cachedView = true;
+
+  await assert.rejects(client.deleteAccount(), { code: 'account-delete-lamp-access-pending' });
+  assert.equal(client.token, 'throwaway-session');
+  assert.equal(client.view, null);
+  assert.equal(client.cachedView, false);
+  assert.deepEqual(views, [null]);
+});

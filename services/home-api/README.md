@@ -70,7 +70,11 @@ The worker claims one message at a time with a 30-second lease and a 10-second s
 
 ## Before connecting real households
 
-Verify live sender delivery, provider enrollment, provider linking and passkey sign-in on physical phones. Stronger abuse controls, breached-password screening, session renewal, recovery and account deletion remain follow-up work. The server verifies installation key possession. An approved replacement phone receives Home access while its account membership remains active.
+Verify live sender delivery, provider enrollment, provider linking and passkey sign-in on physical phones. Stronger abuse controls, breached-password screening, session renewal, and recovery remain follow-up work. The server verifies installation key possession. An approved replacement phone receives Home access while its account membership remains active.
+
+Account deletion uses `POST /v1/auth/account/delete` with `{"confirm":true}` and a recent sign-in. It erases the account, sign-in methods, sessions, phone registrations, pending invitations for the verified address, and eligible cloud Homes. Other members retain their accounts and Homes. An owner must remove other members and finish pending lamp removals before deleting a shared Home with their account. A member’s first deletion attempt can end their Home access and leave physical lamp cleanup for the owner. In that case the account stays available so the member can retry after the owner finishes removal. Cloud deletion does not send factory-reset commands or change the lamp's local setup.
+
+The API preserves a limited retry receipt for 24 hours to confirm a deletion if the initial response is interrupted. This does not keep the session valid. The current Apple sign-in flow did not retain a revocable provider token, so deletion of a linked Apple account includes `appleRevocation: "manual-required"` to direct the user to remove CoolLamp from Sign in with Apple in their Apple Account settings. This follows Apple’s [guidance for integrations without a revocable token](https://developer.apple.com/documentation/technotes/tn3194-handling-account-deletions-and-revoking-tokens-for-sign-in-with-apple).
 
 ## Optional account sign-in methods
 

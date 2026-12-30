@@ -11,6 +11,7 @@ import {
   email,
   id,
   label,
+  lockEmail,
   opaque,
   phone,
   Problem,
@@ -61,10 +62,6 @@ const hashPassword = (value: string) =>
 const duplicate = () => new Problem(409, 'account-exists', 'Sign in to your existing account.');
 const invalidCode = () => new Problem(400, 'challenge-invalid', 'Check the code or request a new one.');
 type CodeInput = z.infer<typeof challenge>;
-
-function lockEmail(db: PoolClient, address: string) {
-  return db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,3))', [address]);
-}
 
 async function createAccount(db: PoolClient, address: string, name: string, verifiedEmail = true) {
   if (verifiedEmail) await lockEmail(db, address);

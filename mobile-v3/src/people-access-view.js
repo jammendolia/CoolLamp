@@ -42,7 +42,10 @@ export function mountPeopleAccess({ client, directory, navigation, personalHome 
   let synchronizingOffers = false;
   let inviteHome;
   let inviteInventory;
-  const confirmAccess = client.staging && mountConfirmHomeAccess({ client, nativePasskeys, passkeyOnly });
+  const confirmAccess = client.protectedApi && mountConfirmHomeAccess({ client, nativePasskeys, passkeyOnly });
+  const deleteDialog = $('delete-account-dialog');
+  const deleteButton = $('people-delete-account');
+  let deletionIdentity;
   const scopedInvites = () => Boolean(client.staging && client.session?.features?.scopedLampInvitations);
   const lamps = client.lampMigration || client.sharedLamps ? lampAccessView({ client, button,
     action: (message, operation, success) => action(message, operation, success, 'lamp-access-feedback') }) : null;
@@ -144,6 +147,8 @@ export function mountPeopleAccess({ client, directory, navigation, personalHome 
       return row;
     }));
     $('people-signed-in').hidden = !signedIn;
+    deleteButton.hidden = !signedIn || !session?.features?.accountDeletion;
+    if (deletionIdentity && deletionIdentity.token !== client.token && deleteDialog.open) deleteDialog.close();
     $('people-home-content').hidden = !view;
     $('people-no-home').hidden = !signedIn || Boolean(view) || emailPending || Boolean(session?.pendingInvitations?.length);
     text('people-account', session?.account ? `${session.account.displayName} · ${session.account.email}` : '');
@@ -281,6 +286,59 @@ export function mountPeopleAccess({ client, directory, navigation, personalHome 
     }
     if (!client.state.signedIn) onSignedOut?.(message);
   }, '');
+  deleteButton.onclick = () => {
+    const account = client.session?.account;
+    if (busy || deleteButton.hidden || !account?.id || !client.token) return;
+    deletionIdentity = { id: account.id, token: client.token };
+    text('people-feedback', '');
+    text('delete-account-identity', [account.displayName, account.email].filter(Boolean).join(' · '));
+    deleteDialog.showModal();
+    $('delete-account-cancel').focus();
+  };
+  const closeDeletion = () => {
+    deletionIdentity = null;
+    if (deleteDialog.open) deleteDialog.close();
+  };
+  $('delete-account-cancel').onclick = closeDeletion;
+  deleteDialog.addEventListener('cancel', event => {
+    event.preventDefault();
+    closeDeletion();
+  });
+  $('delete-account-confirm').onclick = async () => {
+    const confirmed = deletionIdentity;
+    if (busy || !confirmed) return;
+    closeDeletion();
+    const sameAccount = () => client.token === confirmed.token && client.session?.account?.id === confirmed.id;
+    if (!sameAccount()) return text('people-feedback', 'Your sign-in changed. Reopen Delete account to continue.');
+    setBusy(true);
+    text('people-feedback', 'Deleting your account…');
+    try {
+      let result;
+      try { result = await client.deleteAccount(); }
+      catch (error) {
+        if (error.code !== 'sign-in-required' || !confirmAccess || !sameAccount()) throw error;
+        const reauthenticated = await confirmAccess('Confirm your sign-in to delete your CoolLamp account. If you signed up with a provider and do not have a passkey, sign out and back in with that provider, then try again.');
+        if (!reauthenticated || !sameAccount()) {
+          text('people-feedback', 'Account deletion canceled.');
+          return;
+        }
+        result = await client.deleteAccount();
+      }
+      let message = 'CoolLamp account deleted.';
+      if (result.appleRevocation === 'manual-required') {
+        message += ' To disconnect Sign in with Apple, open Settings, tap your name, then Sign in with Apple. Choose CoolLamp and tap Stop Using.';
+      }
+      if (!result.localCleared) message += ' Reopen CoolLamp to clear the saved sign-in on this phone.';
+      if (!client.state.signedIn) onSignedOut?.(message);
+    } catch (error) {
+      const message = error.message || 'Couldn’t delete your account.';
+      if (!client.state.signedIn) onSignedOut?.(message);
+      else text('people-feedback', message);
+    } finally {
+      renderPeople();
+      setBusy(false);
+    }
+  };
   $('invite-lamp-access').onchange = () => { $('invite-lamp-list').hidden = $('invite-all-lamps').checked; };
   $('invite-form').onsubmit = event => {
     event.preventDefault();

@@ -6,6 +6,8 @@ GRANT SELECT,INSERT ON accounts TO :"runtime_role";
 GRANT UPDATE (email,pending_email) ON accounts TO :"runtime_role";
 GRANT SELECT,INSERT ON home_lamps,lamp_recipients TO :"runtime_role";
 GRANT SELECT ON member_lamp_scope TO :"runtime_role";
+GRANT SELECT,DELETE ON account_deletion_receipts TO :"runtime_role";
+GRANT EXECUTE ON FUNCTION erase_coollamp_account(bytea) TO :"runtime_role";
 GRANT SELECT,INSERT ON invitation_lamps TO :"runtime_role";
 GRANT SELECT,INSERT,UPDATE ON lamp_deliveries TO :"runtime_role";
 GRANT INSERT ON audit_events TO :"runtime_role";

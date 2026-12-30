@@ -1,6 +1,6 @@
 import type { PoolClient } from 'pg';
 import { z } from 'zod';
-import { id, label, email, audit, Problem, requireVerifiedEmail, type Viewer } from './model.js';
+import { id, label, email, audit, lockEmail, Problem, requireVerifiedEmail, type Viewer } from './model.js';
 import { lampAccessProjection, lampAccessShape, queueAutomaticLampDeliveries, withoutLegacyLampAccess, type LampAccess } from './lamp-policy.js';
 
 const homeFields =
@@ -66,7 +66,7 @@ export async function session(db: PoolClient, v: Viewer) {
   ).rows[0];
   return {
     version: 1,
-    features: { scopedLampInvitations: true },
+    features: { scopedLampInvitations: true, accountDeletion: true },
     account: { ...v.account, verified: true },
     installationId: v.installationId,
     sessions: sessions.rows,
@@ -166,6 +166,7 @@ export async function homeView(db: PoolClient, v: Viewer, homeId: string) {
 
 export async function invite(db: PoolClient, v: Viewer, homeId: string, body: unknown) {
   const data = z.strictObject({ recipientEmail: email, recipientName: label, lampAccess: lampAccessShape.optional() }).parse(body);
+  await lockEmail(db, data.recipientEmail);
   await access(db, v, homeId, true);
   requireVerifiedEmail(v.account);
   if (data.lampAccess?.mode === 'selected') {
@@ -249,6 +250,31 @@ export async function accept(db: PoolClient, v: Viewer, invitation: string) {
   return { version: 1, homeId, membershipId, outcome: 'applied', targetPropagation: [], ...(lampAccess ? { lampAccess } : {}) };
 }
 
+async function propagateRevocation(db: PoolClient, actor: string, homeId: string, kind: string, target: string) {
+  const pending = await db.query(
+    `UPDATE lamp_deliveries d SET envelope=NULL FROM home_grants g
+    WHERE g.id=d.grant_id AND g.revoked_at IS NOT NULL AND d.home_id=$1 AND d.removed_at IS NULL
+    RETURNING d.device_id AS "deviceId",'removal-pending' AS status`,
+    [homeId],
+  );
+  await changed(db, homeId, actor, kind + '.revoked', target);
+  return { version: 1, homeId, outcome: 'applied', targetPropagation: pending.rows };
+}
+
+export async function revokeMember(db: PoolClient, actor: string, homeId: string, target: string) {
+  const member = await db.query(
+    `UPDATE memberships SET revoked_at=now() WHERE home_id=$1 AND account_id=$2
+    AND role='member' AND revoked_at IS NULL RETURNING id`,
+    [homeId, target],
+  );
+  if (!member.rowCount) throw new Problem(404, 'member-not-found', 'Member unavailable.');
+  await db.query('UPDATE home_grants SET revoked_at=now() WHERE membership_id=$1 AND revoked_at IS NULL', [
+    member.rows[0].id,
+  ]);
+  await cancelOpen(db, homeId, (await db.query('SELECT email FROM accounts WHERE id=$1', [target])).rows[0].email);
+  return propagateRevocation(db, actor, homeId, 'person', target);
+}
+
 export async function revoke(
   db: PoolClient,
   v: Viewer,
@@ -257,37 +283,14 @@ export async function revoke(
   target: string,
 ) {
   await access(db, v, homeId, true);
-  if (kind === 'installation') {
-    const removed = await db.query(
-      `UPDATE home_grants SET revoked_at=now() WHERE home_id=$1
-      AND installation_id=$2 AND revoked_at IS NULL`,
-      [homeId, target],
-    );
-    if (!removed.rowCount) throw new Problem(404, 'installation-not-found', 'Phone unavailable.');
-    if (!(await db.query("SELECT 1 FROM active_access WHERE home_id=$1 AND role='owner'", [homeId])).rowCount)
-      throw new Problem(409, 'owner-phone-protected', 'Keep at least one owner phone.');
-  } else {
-    const member = await db.query(
-      `UPDATE memberships SET revoked_at=now() WHERE home_id=$1 AND account_id=$2
-      AND role='member' AND revoked_at IS NULL RETURNING id`,
-      [homeId, target],
-    );
-    if (!member.rowCount) throw new Problem(404, 'member-not-found', 'Member unavailable.');
-    await db.query('UPDATE home_grants SET revoked_at=now() WHERE membership_id=$1 AND revoked_at IS NULL', [
-      member.rows[0].id,
-    ]);
-    await cancelOpen(
-      db,
-      homeId,
-      (await db.query('SELECT email FROM accounts WHERE id=$1', [target])).rows[0].email,
-    );
-  }
-  const pending = await db.query(
-    `UPDATE lamp_deliveries d SET envelope=NULL FROM home_grants g
-    WHERE g.id=d.grant_id AND g.revoked_at IS NOT NULL AND d.home_id=$1 AND d.removed_at IS NULL
-    RETURNING d.device_id AS "deviceId",'removal-pending' AS status`,
-    [homeId],
+  if (kind === 'person') return revokeMember(db, v.account.id, homeId, target);
+  const removed = await db.query(
+    `UPDATE home_grants SET revoked_at=now() WHERE home_id=$1
+    AND installation_id=$2 AND revoked_at IS NULL`,
+    [homeId, target],
   );
-  await changed(db, homeId, v.account.id, kind + '.revoked', target);
-  return { version: 1, homeId, outcome: 'applied', targetPropagation: pending.rows };
+  if (!removed.rowCount) throw new Problem(404, 'installation-not-found', 'Phone unavailable.');
+  if (!(await db.query("SELECT 1 FROM active_access WHERE home_id=$1 AND role='owner'", [homeId])).rowCount)
+    throw new Problem(409, 'owner-phone-protected', 'Keep at least one owner phone.');
+  return propagateRevocation(db, v.account.id, homeId, kind, target);
 }

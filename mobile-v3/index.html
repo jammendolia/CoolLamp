@@ -144,6 +144,7 @@
       <p class="development-notice">Development service · Simulated devices</p>
       <section id="people-signed-in" class="device-panel" hidden>
         <div class="section-heading"><div><h2>Account</h2><p id="people-account" class="secondary-copy"></p></div><button id="people-sign-out" class="text-button" type="button">Sign out</button></div>
+        <button id="people-delete-account" class="text-button danger-button" type="button" hidden>Delete account</button>
       </section>
       <section id="active-sessions" class="device-panel" hidden>
         <h2>Signed-in sessions</h2>
@@ -187,6 +188,16 @@
       </section>
       <p id="people-feedback" class="secondary-copy" role="status" aria-live="polite"></p>
     </section>
+
+    <dialog id="delete-account-dialog" class="device-room-dialog device-panel" aria-labelledby="delete-account-title" aria-describedby="delete-account-help">
+      <h2 id="delete-account-title">Delete your CoolLamp account?</h2>
+      <p id="delete-account-identity" class="secondary-copy"></p>
+      <p id="delete-account-help">This permanently deletes your account and ends your signed-in sessions and shared Home access. Some lamp permissions may need to be removed in person before deletion finishes. You can still use CoolLamp for local lamp control.</p>
+      <div class="setup-actions">
+        <button id="delete-account-cancel" class="secondary-button" type="button" autofocus>Cancel</button>
+        <button id="delete-account-confirm" class="secondary-button danger-button" type="button">Delete account</button>
+      </div>
+    </dialog>
 
     <dialog id="confirm-home-access" class="device-room-dialog device-panel" aria-labelledby="confirm-home-access-title">
       <h2 id="confirm-home-access-title">Confirm it’s you</h2>

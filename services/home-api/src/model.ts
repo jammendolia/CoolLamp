@@ -6,6 +6,9 @@ export const id = () => randomBytes(16).toString('hex');
 export const digest = (value: string | Buffer) => createHash('sha256').update(value).digest();
 export const opaque = z.string().regex(/^(?!0{32}$)[0-9a-f]{32}$/);
 export const email = z.string().trim().toLowerCase().max(254).pipe(z.email());
+export function lockEmail(db: PoolClient, address: string) {
+  return db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,3))', [address]);
+}
 export const label = z
   .string()
   .trim()

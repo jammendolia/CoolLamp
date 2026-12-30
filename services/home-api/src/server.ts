@@ -12,6 +12,7 @@ import { deliverNext, type Mailer } from './mail.js';
 import { Passkeys } from './passkeys.js';
 import type { PasskeySettings } from './config.js';
 import type { ProviderOAuth } from './provider-oauth.js';
+import { deleteAccount } from './account-deletion.js';
 
 export async function createServer(
   pool: Pool,
@@ -37,6 +38,7 @@ export async function createServer(
       if (oauth) await oauth.cleanup();
       await pool.query('DELETE FROM provider_registrations WHERE expires_at<=now()');
       await pool.query('DELETE FROM auth_limits WHERE until_at<=now()');
+      await pool.query('DELETE FROM account_deletion_receipts WHERE expires_at<=now()');
     } catch {
       console.error('Account cleanup deferred.');
     }
@@ -103,6 +105,7 @@ export async function createServer(
   api.post('/v1/auth/login/password', (req) => auth.login(req.body));
   api.post('/v1/auth/reauth/password', req => auth.reauthenticatePassword(req.headers.authorization, req.body));
   api.post('/v1/auth/login/provider', (req) => auth.providerLogin(req.body));
+  api.post('/v1/auth/account/delete', (req) => deleteAccount(pool, req.headers.authorization, req.body));
 
   function secured(work: (db: PoolClient, viewer: Viewer, req: FastifyRequest) => Promise<unknown>) {
     return (req: FastifyRequest) =>
