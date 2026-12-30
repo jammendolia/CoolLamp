@@ -24,13 +24,15 @@ concurrency:
 jobs:
   distribute:
     if: ${{ inputs.verify_only != true }}
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 45
     defaults:
       run:
         working-directory: mobile
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: 484e6b1009e8abf3b62a8cdb489c3d9eb4e646a0
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
