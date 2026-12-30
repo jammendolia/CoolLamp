@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { HomeRecovery, mergeHomeBackup } from '../src/home-recovery.js';
 import { HomeDirectory } from '../src/home-directory.js';
 import { DeviceInventory } from '../src/device-inventory.js';
+import { linkedDeviceControl } from '../src/household-device-control.js';
 
 const accountId = '1'.repeat(32);
 const homeId = '2'.repeat(32);
@@ -143,4 +144,26 @@ test('a new installation of the same Home restores metadata and a locally held r
   assert.equal(await restored.restoreLamp(leader), false);
   await until(() => requests.some(request => request.path.includes(secondHome)));
   assert.equal(requests.filter(request => request.method === 'POST').length, 1);
+});
+
+test('opening a saved owner card restores its Wi-Fi access even before it is linked for sharing', async () => {
+  const { client, setView } = fixture();
+  setView('8'.repeat(32));
+  client.hasDevice = () => false;
+  const inventory = new DeviceInventory();
+  let attempts = 0;
+  const setup = { read(id) {
+    assert.equal(inventory.get(id).wifiAddress, route.wifiAddress);
+    return { route: 'wifi' };
+  } };
+  const control = linkedDeviceControl({ household: client, inventory, setup,
+    async restoreOwnerLamp(id) {
+      attempts++;
+      inventory.saveVerified({ ...lamp, ...route, accessoryId: null, setupComplete: true }, id);
+      return true;
+    }
+  });
+  assert.deepEqual(await control.read(leader), { route: 'wifi' });
+  assert.deepEqual(await control.read(leader), { route: 'wifi' });
+  assert.equal(attempts, 1);
 });

@@ -165,6 +165,7 @@ if (Capacitor.getPlatform() === 'ios') {
     if (available === false) wifiReads.abort();
     else if (wifiReads.signal.aborted) wifiReads = new AbortController();
     devices.wifiPathChanged();
+    if (available === true) recovery?.check();
   };
   const readWifiPath = async () => {
     const revision = ++pathRevision;

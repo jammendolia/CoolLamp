@@ -1128,7 +1128,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
   async function readDetail(signal) {
     const saved = inventory.get(shownId);
     const row = lampRow(shownId);
-    if (household?.hasDevice(shownId)) return control.read(shownId, { signal });
+    if (household?.hasDevice(shownId) || row?.recoveryPending) return control.read(shownId, { signal });
     const address = row?.wifiAddress || row?.reconnectAddress;
     const savedBluetoothHint = !saved?.accessoryId && row?.legacyAccessoryId;
     const rememberBluetooth = () => setup.rememberBluetooth({

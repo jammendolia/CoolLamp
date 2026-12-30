@@ -237,7 +237,6 @@ export class HomeRecovery {
     if (!this.#current(active)) return;
     let backup = await this.#request(active, 'GET');
     if (!this.#current(active)) return;
-    const first = !active.backup;
     this.#publish(active, backup);
     for (let attempt = 0; attempt < 2; attempt++) {
       const snapshot = mergeHomeBackup(backup.snapshot ?? empty(), active.local, local, id => this.inventory.wasForgotten(id));
@@ -258,7 +257,9 @@ export class HomeRecovery {
     try {
       this.storage?.setItem('coollamp.recovery.baseline.' + active.key, JSON.stringify({ lamps: local.lamps, groups: local.groups }));
     } catch { /* The in-memory baseline still protects this session. */ }
-    if (first) void this.#restoreKnown(active);
+    if (!active.backgroundRestore) {
+      active.backgroundRestore = this.#restoreKnown(active).finally(() => { active.backgroundRestore = null; });
+    }
   }
 
   async #restoreKnown(active) {

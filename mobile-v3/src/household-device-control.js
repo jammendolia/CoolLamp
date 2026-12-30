@@ -38,10 +38,13 @@ export function linkedDeviceControl({ household, inventory, setup, personalHome 
     if (name === 'read' && restoreOwnerLamp && household.session?.features?.inventoryRecovery &&
         view?.viewer.role === 'owner' && !household.cachedView &&
         !inventory.get(id)?.setupComplete) {
-      await restoreOwnerLamp(id, options.signal);
+      const restored = await restoreOwnerLamp(id, options.signal);
       const latest = household.view;
       if (latest?.home.id !== view.home.id || latest?.viewer.installationId !== view.viewer.installationId ||
           latest.viewer.role !== 'owner') throw Error('The selected Home changed.');
+      if (!restored && !inventory.get(id)?.setupComplete) {
+        throw Error('This phone couldn’t restore the lamp’s connection. Check home Wi-Fi and allow Local Network access for CoolLamp, then try again.');
+      }
     }
     if (!view && personalHome()) {
       const fence = new AbortController();
