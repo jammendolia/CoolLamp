@@ -7,6 +7,7 @@ import { mutate, reconcile, requireRecent } from './receipts.js';
 import { schema, transact } from './db.js';
 import * as lamps from './lamps.js';
 import * as homes from './homes.js';
+import { inventoryBodyLimit, readInventory, writeInventory } from './inventory.js';
 import { authenticate, audit, digest, opaque, Problem, type Viewer } from './model.js';
 import { deliverNext, type Mailer } from './mail.js';
 import { Passkeys } from './passkeys.js';
@@ -267,6 +268,15 @@ export async function createServer(
   api.get(
     '/v1/homes/:home',
     secured((db, v, r) => homes.homeView(db, v, param(r, 'home'))),
+  );
+  api.get(
+    '/v1/homes/:home/inventory',
+    secured((db, v, r) => readInventory(db, v, param(r, 'home'))),
+  );
+  api.post(
+    '/v1/homes/:home/inventory',
+    { bodyLimit: inventoryBodyLimit },
+    secured((db, v, r) => writeInventory(db, v, param(r, 'home'), r.body)),
   );
   api.post(
     '/v1/homes/:home/invitations',

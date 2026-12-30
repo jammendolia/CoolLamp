@@ -66,7 +66,7 @@ export async function session(db: PoolClient, v: Viewer) {
   ).rows[0];
   return {
     version: 1,
-    features: { scopedLampInvitations: true, accountDeletion: true },
+    features: { scopedLampInvitations: true, accountDeletion: true, inventoryRecovery: true },
     account: { ...v.account, verified: true },
     installationId: v.installationId,
     sessions: sessions.rows,

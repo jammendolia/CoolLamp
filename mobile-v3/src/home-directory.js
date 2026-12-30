@@ -114,6 +114,9 @@ export class HomeDirectory {
   #localScope;
   #baseStorage;
   #refreshTokens = new Map();
+  #recoveredLamps = new Map();
+  #recoveredGroups = new Map();
+  #recoveryListeners = new Set();
 
   constructor({ inventory, seeds = [], legacyHome, discover, http, credential, factoryPassword = 'coollamp', storage = globalThis.localStorage, now = Date.now } = {}) {
     Object.assign(this, { inventory, discover, http, credential, factoryPassword, storage, now });
@@ -142,6 +145,8 @@ export class HomeDirectory {
     this.#groupNames.clear();
     this.#status.clear();
     this.#rejected.clear();
+    this.#recoveredLamps.clear();
+    this.#recoveredGroups.clear();
     this.storage = personal ? this.#baseStorage : scope ? {
       getItem: key => this.#baseStorage?.getItem(key + '.' + scope),
       setItem: (key, value) => this.#baseStorage?.setItem(key + '.' + scope, value)
@@ -184,21 +189,23 @@ export class HomeDirectory {
       seen.name && seen.wifiAddress && seen.lastSeenAt <= this.now())) : new Map();
     const savedAccessories = new Set([...saved.values()].flatMap(row => row.accessoryId ? [row.accessoryId.toLowerCase()] : []));
     const ids = this.#sharedOnly ? [...this.#shared.keys()] : [
-      ...this.#seeds.keys(), ...saved.keys(), ...this.#shared.keys(), ...(useLegacy ? this.#legacy.keys() : []), ...recoverable.keys()
+      ...this.#seeds.keys(), ...saved.keys(), ...this.#shared.keys(), ...this.#recoveredLamps.keys(),
+      ...(useLegacy ? this.#legacy.keys() : []), ...recoverable.keys()
     ];
     return [...new Set(ids)].flatMap(id => {
       if (this.inventory?.wasForgotten?.(id)) return [];
       const seed = this.#sharedOnly ? null : this.#seeds.get(id), record = this.#sharedOnly ? null : saved.get(id);
       const seen = this.#sharedOnly ? null : this.#seen.get(id), shared = this.#shared.get(id), sharedAccess = Boolean(shared && !seed && !record);
-      const legacy = useLegacy && !shared ? this.#legacy.get(id) : null;
-      const provisional = !seed && !record && !shared;
+      const recovered = this.#sharedOnly ? null : this.#recoveredLamps.get(id);
+      const legacy = useLegacy && !shared && !recovered ? this.#legacy.get(id) : null;
+      const provisional = !seed && !record && !shared && !recovered;
       const wifiRoutePending = Boolean(record?.wifiChange || record?.verifyWifiRoute);
       const cachedStatus = this.#status.get(id);
       const status = !wifiRoutePending && (!record?.wifiConfigured || cachedStatus?.savedRoute === record.wifiAddress) ? cachedStatus : null;
       const fresh = status && this.now() - status.checkedAt < observationMs ? status : null;
       const isAvailable = address => address && !this.#rejected.get(id)?.has(address);
       const verified = fresh?.status === 'online' && Boolean(fresh.wifiAddress);
-      const addresses = sharedAccess || wifiRoutePending ? [] : provisional ? [verified && fresh.wifiAddress] :
+      const addresses = sharedAccess || wifiRoutePending || (recovered && !record && !seed) ? [] : provisional ? [verified && fresh.wifiAddress] :
         record?.wifiConfigured && record.wifiAddress ? [status?.wifiAddress, record.wifiAddress] :
           [status?.wifiAddress, seen?.wifiAddress, record?.wifiAddress, seed?.wifiAddress];
       const address = addresses.map(localAddress).find(isAvailable) ?? null;
@@ -209,22 +216,26 @@ export class HomeDirectory {
       const customName = record?.name !== seed?.name ? label(record?.name) : '';
       const observedName = legacy && /^CoolLamp(?:-[0-9a-f]{6})?$/i.test(seen?.name ?? '') ? legacy.name : seen?.name;
       const lastGroup = recoverable.get(id)?.group;
-      const group = sharedAccess ? null : provisional ?
+      const restoredGroup = this.#recoveredGroups.get(id);
+      const group = sharedAccess && !recovered ? null : provisional ?
         (verified ? seen?.group ?? null : lastGroup ? Object.freeze({ ...lastGroup, active: null, paused: null }) : null) :
-        seen ? seen.group : seed?.group ?? null;
+        seen ? seen.group : recovered && restoredGroup ? restoredGroup : seed?.group ?? null;
       const savedGroup = this.#groupNames.get(id);
       const groupName = group?.role === 1 && savedGroup?.incarnation === group.incarnation ? savedGroup?.name : '';
       return [Object.freeze({
-        id, kind: shared?.kind || 'lamp', name: shared?.name || customName || observedName || label(record?.name) || seed?.name || legacy?.name || 'CoolLamp',
-        room: shared?.room ?? this.#rooms.get(id) ?? (record ? label(record.room) : seed?.room ?? legacy?.room ?? ''),
-        style: shared?.style || (seen?.style === 'unspecified' ? null : seen?.style) || record?.style || seed?.style || legacy?.style || 'generic',
-        groupName: groupName || seed?.groupName || (legacy && group?.role === 1 ? this.#legacyGroupNames[id] : '') || '', group,
+        id, kind: shared?.kind || 'lamp',
+        name: (recovered ? customName || recovered.name : shared?.name) || customName || observedName || label(record?.name) || seed?.name || legacy?.name || 'CoolLamp',
+        room: recovered ? this.#rooms.get(id) ?? (record ? label(record.room) || recovered.room : recovered.room) :
+          shared?.room ?? this.#rooms.get(id) ?? (record ? label(record.room) : seed?.room ?? legacy?.room ?? ''),
+        style: shared?.style || (seen?.style === 'unspecified' ? null : seen?.style) || record?.style || recovered?.style || seed?.style || legacy?.style || 'generic',
+        groupName: groupName || (group?.role === 1 && group.incarnation === restoredGroup?.incarnation ? restoredGroup.name : '') || seed?.groupName || (legacy && group?.role === 1 ? this.#legacyGroupNames[id] : '') || '', group,
         firmwareVersion: sharedAccess ? null : seen?.firmwareVersion ?? record?.firmwareVersion ?? seed?.firmwareVersion ?? legacy?.firmwareVersion ?? null,
         wifiAddress: address, reconnectAddress, provisional, legacyAccessoryId, legacyAccessoryManaged: Boolean(legacyAccessoryId && legacy.legacyAccessoryManaged),
         factoryWifiAccess: record?.factoryWifiAccess === true || seed?.factoryWifiAccess === true || (provisional && address !== null && verified),
         accessoryId: record?.accessoryId ?? null, setupComplete: record?.setupComplete ?? true,
         status: sharedAccess ? (shared.online ? 'online' : 'offline') : wifiRoutePending ? 'unknown' : fresh?.status ?? 'checking',
         lastSeenAt: shared?.lastSeenAt ?? (sharedAccess ? null : seen?.lastSeenAt ?? null), accessSource: sharedAccess ? 'household' : 'personal',
+        recoveryPending: Boolean(recovered && !record && !seed),
         preview: !sharedAccess && verified ? fresh.preview : null
       })];
     });
@@ -255,6 +266,50 @@ export class HomeDirectory {
     return this.rows;
   }
 
+  setRecoveryInventory(snapshot) {
+    this.#recoveredLamps = new Map((snapshot?.lamps ?? []).map(lamp => [lamp.id, lamp]));
+    this.#recoveredGroups = new Map();
+    for (const { leaderId, incarnation, name, memberIds } of snapshot?.groups ?? []) {
+      for (const [id, role] of [[leaderId, 1], ...memberIds.map(id => [id, 2])]) {
+        this.#recoveredGroups.set(id, Object.freeze({ role, leader: leaderId, incarnation, name,
+          active: null, paused: null, version: null }));
+      }
+    }
+  }
+
+  recoveryInventory() {
+    const ids = new Set(this.inventory.items.filter(device => device.setupComplete).map(device => device.id));
+    const rows = this.rows.filter(row => ids.has(row.id));
+    const lamps = rows.map(row => ({
+      id: row.id, name: label(this.inventory.get(row.id).name) || row.name,
+      room: this.#rooms.get(row.id) ?? label(this.inventory.get(row.id).room), style: row.style
+    }));
+    const seen = this.#seen;
+    const groups = rows.flatMap(row => {
+      const leader = seen.get(row.id)?.group;
+      if (leader?.role !== 1 || !leader.incarnation) return [];
+      return [{ leaderId: row.id, incarnation: leader.incarnation, name: row.groupName,
+        memberIds: rows.filter(member => {
+          const state = seen.get(member.id)?.group;
+          return state?.role === 2 && state.leader === row.id && state.incarnation === leader.incarnation;
+        }).map(member => member.id) }];
+    });
+    const knownMembership = rows.flatMap(row => {
+      const group = seen.get(row.id)?.group;
+      return group ? [{ id: row.id, role: group.role, leader: group.leader, incarnation: group.incarnation }] : [];
+    });
+    return { lamps, groups, knownMembership };
+  }
+
+  subscribeRecoveryChanges(listener) {
+    this.#recoveryListeners.add(listener);
+    return () => this.#recoveryListeners.delete(listener);
+  }
+
+  #recoveryChanged() {
+    for (const listener of this.#recoveryListeners) listener();
+  }
+
   setRoom(id, room) {
     if (!this.entry(id)) throw new Error('Choose a saved lamp to assign a room.');
     if (!validRoom(room)) throw new Error('Use a room name with up to 48 bytes.');
@@ -263,6 +318,7 @@ export class HomeDirectory {
     next.set(id, room.trim());
     this.storage?.setItem(roomKey, JSON.stringify(Object.fromEntries(next)));
     this.#rooms = next;
+    this.#recoveryChanged();
   }
 
   setGroupName(id, incarnation, value) {
@@ -274,6 +330,7 @@ export class HomeDirectory {
     groups.set(id, { name, incarnation });
     this.#groupNames = groups;
     try { this.storage?.setItem(groupNameKey, JSON.stringify(Object.fromEntries(groups))); } catch { /* Keep the name for this session. */ }
+    this.#recoveryChanged();
   }
 
   async #probe(row, address, signal, discovered = false) {
@@ -360,6 +417,7 @@ export class HomeDirectory {
       }
       if (save) {
         try { this.storage?.setItem(storageKey, JSON.stringify([...this.#seen.values()])); } catch { /* The live read is still valid. */ }
+        this.#recoveryChanged();
       }
       if (changed) onUpdate?.(this.rows);
     };

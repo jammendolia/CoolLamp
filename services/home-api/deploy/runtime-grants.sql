@@ -5,6 +5,8 @@ GRANT SELECT ON active_access,schema_versions TO :"runtime_role";
 GRANT SELECT,INSERT ON accounts TO :"runtime_role";
 GRANT UPDATE (email,pending_email) ON accounts TO :"runtime_role";
 GRANT SELECT,INSERT ON home_lamps,lamp_recipients TO :"runtime_role";
+GRANT SELECT,INSERT ON home_inventory TO :"runtime_role";
+GRANT UPDATE (revision,snapshot) ON home_inventory TO :"runtime_role";
 GRANT SELECT ON member_lamp_scope TO :"runtime_role";
 GRANT SELECT,DELETE ON account_deletion_receipts TO :"runtime_role";
 GRANT EXECUTE ON FUNCTION erase_coollamp_account(bytea) TO :"runtime_role";
