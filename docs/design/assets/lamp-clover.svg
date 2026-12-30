@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="lamp-artwork" data-lamp-artwork="clover" viewBox="0 54 120 146" preserveAspectRatio="xMidYMax meet" role="img" aria-label="Clover lamp" focusable="false">
+ <defs>
+ <linearGradient id="asset-clover-light" gradientUnits="userSpaceOnUse" x1="10" y1="64" x2="94" y2="175"><stop stop-color="#83f2bb"/><stop offset=".5" stop-color="#35d794"/><stop offset="1" stop-color="#b8f58a"/></linearGradient>
+ <linearGradient id="asset-clover-base" x1="0" y1="0" x2="1" y2="0"><stop class="lamp-artwork-base-start" stop-color="#161a1c"/><stop class="lamp-artwork-base-middle" offset=".52" stop-color="#383d41"/><stop class="lamp-artwork-base-end" offset="1" stop-color="#171b1e"/></linearGradient>
+ </defs><g fill="none" stroke-linejoin="round">
+ <g stroke-linecap="round"><path class="lamp-artwork-frame" d="M48 92 L87 131 M72 146 L33 107" stroke="#282d31" stroke-width="7.4"/><path class="lamp-artwork-ribbon" d="M48 92 L87 131 M72 146 L33 107" stroke="url(#asset-clover-light)" stroke-width="3.8"/><path d="M48 92 L87 131 M72 146 L33 107" stroke="#ffffff" stroke-opacity=".48" stroke-width="1.3"/></g><path class="lamp-artwork-frame" d="M33 107 A17 17 0 1 0 33 131 L72 92 A17 17 0 1 0 48 92 M87 131 A17 17 0 1 0 87 107 L48 146 A17 17 0 1 0 72 146" stroke="#282d31" stroke-width="7.4"/><path class="lamp-artwork-ribbon" d="M33 107 A17 17 0 1 0 33 131 L72 92 A17 17 0 1 0 48 92 M87 131 A17 17 0 1 0 87 107 L48 146 A17 17 0 1 0 72 146" stroke="url(#asset-clover-light)" stroke-width="3.8"/><path d="M33 107 A17 17 0 1 0 33 131 L72 92 A17 17 0 1 0 48 92 M87 131 A17 17 0 1 0 87 107 L48 146 A17 17 0 1 0 72 146" stroke="#ffffff" stroke-opacity=".48" stroke-width="1.3"/>
+ </g><g class="lamp-artwork-base" data-base="dark"><ellipse cx="60" cy="195" rx="35" ry="3" fill="#252b291a"/>
+ <rect class="lamp-artwork-base-side" x="29" y="180" width="62" height="13" rx="4" fill="url(#asset-clover-base)"/>
+ <ellipse class="lamp-artwork-base-bottom" cx="60" cy="193" rx="31" ry="4" fill="#1b1d20"/>
+ <ellipse class="lamp-artwork-base-top" cx="60" cy="180" rx="31" ry="6" fill="#363b40"/></g>
+ <g class="lamp-artwork-clover-knob"><rect x="56" y="172" width="8" height="10" rx="1.5" fill="url(#asset-clover-base)"/>
+ <ellipse cx="60" cy="172" rx="4" ry="1.2" fill="#525a5c"/>
+ <rect x="56" y="180" width="8" height="1" fill="#a7b3af"/></g></svg>

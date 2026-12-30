@@ -1,0 +1,33 @@
+.effect-ribbon { animation-play-state: var(--effect-motion, paused); }
+[data-motion='playing'] { --effect-motion: running; }
+[data-effect-preview='fire'] .effect-ribbon { stroke: #f37c3f; stroke-dasharray: 40 8 38 14; filter: drop-shadow(0 0 4px #ff994e85); animation-name: fire-ribbon-preview; animation-duration: 2.4s; animation-timing-function: linear; animation-iteration-count: infinite; }
+[data-effect-preview='pacifica'] .effect-ribbon { stroke: #38afcb; stroke-dasharray: 62 38; filter: drop-shadow(0 0 4px #47cde682); animation-name: pacifica-ribbon-preview; animation-duration: 5s; animation-timing-function: linear; animation-iteration-count: infinite; }
+[data-effect-preview='aurora'] .effect-ribbon { stroke: #ae80ed; filter: drop-shadow(0 0 4px #9b78df85); animation-name: aurora-ribbon-preview; animation-duration: 6s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; }
+[data-effect-preview='vu-meter'] .effect-ribbon { stroke: #60cb9b; stroke-dasharray: 44 56; filter: drop-shadow(0 0 4px #77d5a080); animation-name: vu-ribbon-preview; animation-duration: 2.9s; animation-timing-function: ease-in-out; animation-iteration-count: infinite; }
+
+@keyframes fire-ribbon-preview {
+  from { stroke: #f37c3f; stroke-dashoffset: 0; }
+  43% { stroke: #ffb552; }
+  72% { stroke: #ed6239; }
+  to { stroke: #f37c3f; stroke-dashoffset: -100; }
+}
+@keyframes pacifica-ribbon-preview {
+  from { stroke: #38afcb; stroke-dashoffset: 0; }
+  52% { stroke: #66dac9; }
+  to { stroke: #38afcb; stroke-dashoffset: 100; }
+}
+@keyframes aurora-ribbon-preview {
+  0%, 100% { stroke: #ae80ed; }
+  35% { stroke: #54c99d; }
+  66% { stroke: #68a1e8; }
+}
+@keyframes vu-ribbon-preview {
+  0%, 100% { stroke-dasharray: 28 72; }
+  33% { stroke-dasharray: 73 27; }
+  56% { stroke-dasharray: 42 58; }
+  78% { stroke-dasharray: 61 39; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .effect-ribbon { animation-name: none !important; }
+}

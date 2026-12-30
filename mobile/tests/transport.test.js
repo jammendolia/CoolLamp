@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { LampTransport } from '../src/transport.js';
 import { decodeState, encodeCommand, decodeEffectOptions, decodeFirmware, firmwareMessage, FIRMWARE, EFFECT_OPTIONS, STATE, effects } from '../src/protocol.js';
-import { readFileSync } from 'node:fs';
+import { firmwareEffectCatalog } from './fixtures/firmware-catalog.js';
 
 function packet(id = 0, result = 0, brightness = 100) {
   return new DataView(Uint8Array.of(1, id, result, 4, brightness, 1, 28, 1, 9, 0, 0, 0).buffer);
@@ -49,6 +49,23 @@ test('firmware subscription is separate, stale notifications are ignored, and re
   const stale=radio.firmwareListener;await lamp.disconnect();const count=received.length;stale(firmwarePacket());assert.equal(received.length,count);
 });
 
+test('basic Bluetooth telemetry reads fresh protected firmware once with an epoch guard and no commands',async()=>{
+  class UpdateRadio extends Radio {
+    wifi=false;readOptions=null;hold=null;ready=null;
+    async read(id,service,char,options){
+      if(char===FIRMWARE){this.readOptions=options;if(this.hold){this.ready();await this.hold;}const data=firmwarePacket();data.setUint8(3,Number(this.wifi));return data;}
+      if(char===STATE){const data=packet();data.setUint8(7,5);return data;}throw Error('Not present');
+    }
+    async startNotifications(id,service,char,listener){if(char===STATE)this.listener=listener;}
+    async write(id,service,char,frame){this.writes.push([...new Uint8Array(frame.buffer)]);const data=packet(frame.getUint8(1));data.setUint8(7,5);this.listener(data);}
+  }
+  const radio=new UpdateRadio(),updates=[],lamp=new LampTransport(radio,{onFirmware:value=>updates.push(value),timeout:70});await lamp.connect();
+  const before=radio.writes.length;radio.wifi=true;assert.equal((await lamp.refreshFirmware()).wifi,true);assert.equal(updates.at(-1).wifi,true);
+  assert.equal(radio.writes.length,before);assert.equal(radio.readOptions.timeout,70);
+  let release,ready;const reading=new Promise(resolve=>ready=resolve);radio.hold=new Promise(resolve=>release=resolve);radio.ready=ready;
+  const pending=lamp.refreshFirmware();await reading;await lamp.disconnect();const count=updates.length;release();await assert.rejects(pending,/changed/);assert.equal(updates.length,count);
+});
+
 test('wire frames preserve boundaries and reject invalid values', () => {
   assert.deepEqual([...new Uint8Array(encodeCommand(255, 'brightness', 255).buffer)], [1,255,2,255]);
   for (const args of [[0,'power',1], [1,'power',2], [1,'brightness',0], [1,'brightness',256], [1,'effect',39], [1,'effect',1.2], [1,'saveDefaults',1], [1,'unknown',0]]) assert.throws(() => encodeCommand(...args));
@@ -57,9 +74,10 @@ test('wire frames preserve boundaries and reject invalid values', () => {
   const bad = packet(); bad.setUint8(0, 2); assert.throws(() => decodeState(bad), /version/);
 });
 test('effect names stay aligned with actual firmware', () => {
-  const firmware = readFileSync(new URL('../../LampNetwork.ino', import.meta.url), 'utf8');
-  const names = [...firmware.match(/effectNames\[\] = \{([\s\S]*?)\};/)[1].matchAll(/"([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(effects, names);
+  const names = firmwareEffectCatalog.map(entry => entry.name);
+  // The fallback list is intentionally the microphone-free legacy catalog.
+  assert.deepEqual(effects, names.slice(0,38));
+  assert.deepEqual(names.slice(38,47), ['Sound glow','Sound meter','Spectrum Rise','Bass Launch','Spectral Embers','Beat Bloom','Three-band Fountain','VU Meter','Rainbow Embers']);
 });
 test('discovery, encrypted read, notification and acknowledged commands', async () => {
   const radio = new Radio(); const received = [];
@@ -84,6 +102,47 @@ test('commands are serialized and notifications can precede write completion', a
   assert.deepEqual(radio.writes.slice(1).map(frame => frame.slice(2)), [[2,1], [2,255], [1,0]]);
   await lamp.disconnect();
 });
+
+test('native queue delay longer than the acknowledgment window does not disconnect a healthy lamp', {timeout:2000}, async () => {
+  const radio=new Radio(),lamp=new LampTransport(radio,{timeout:30});await lamp.connect();
+  const original=radio.write.bind(radio);let release,ready,finished=false,attempts=0;
+  const queued=new Promise(resolve=>ready=resolve),hold=new Promise(resolve=>release=resolve);
+  radio.write=async(...args)=>{attempts++;assert.equal(lamp.pending.id,args[3].getUint8(1));ready();await hold;return original(...args);};
+  const pending=lamp.command('power',0);pending.then(()=>finished=true,()=>finished=true);
+  await queued;await new Promise(resolve=>setTimeout(resolve,80));
+  assert.equal(finished,false);assert.equal(lamp.id,'lamp-1');assert.equal(lamp.pending.timer,null);assert.equal(lamp.pending.probeTimer,null);
+  release();await pending;assert.equal(attempts,1);assert.equal(radio.writes.length,2);await lamp.disconnect();
+});
+
+test('an early acknowledgment remains settled when native write completion arrives after the acknowledgment window', {timeout:2000}, async () => {
+  const radio=new Radio(),lamp=new LampTransport(radio,{timeout:30});await lamp.connect();
+  const originalRead=radio.read.bind(radio);let probes=0,attempts=0,release,ready;
+  radio.read=async(...args)=>{if(args[2]===STATE)probes++;return originalRead(...args);};
+  const acknowledged=new Promise(resolve=>ready=resolve),hold=new Promise(resolve=>release=resolve);
+  radio.write=async(id,service,char,frame)=>{attempts++;radio.listener(packet(frame.getUint8(1),0,173));ready();await hold;};
+  const pending=lamp.command('brightness',173);await acknowledged;
+  assert.equal(lamp.pending,null);await new Promise(resolve=>setTimeout(resolve,80));assert.equal(lamp.id,'lamp-1');
+  release();assert.equal((await pending).brightness,173);assert.equal(attempts,1);assert.equal(probes,0);await lamp.disconnect();
+});
+
+test('native write rejection clears an unarmed acknowledgment and never replays queued commands', async () => {
+  const radio=new Radio(),lamp=new LampTransport(radio,{timeout:30});await lamp.connect();let attempts=0;
+  radio.write=async()=>{attempts++;throw Error('Native write failed.');};
+  const results=await Promise.allSettled([lamp.command('power',0),lamp.command('effect',2)]);
+  assert(results.every(result=>result.status==='rejected'));assert.match(results[0].reason.message,/Native write failed/);
+  assert.equal(attempts,1);assert.equal(lamp.id,null);assert.equal(lamp.pending,null);
+});
+
+test('late native write completion cannot arm a timer or acknowledge a replacement connection', {timeout:2000}, async()=>{
+  const radio=new Radio(),lamp=new LampTransport(radio,{timeout:30});await lamp.connect();
+  const originalWrite=radio.write.bind(radio);let release,ready;
+  const queued=new Promise(resolve=>ready=resolve),hold=new Promise(resolve=>release=resolve);
+  radio.write=async(id,service,char,frame)=>{const oldListener=radio.listener;ready();await hold;oldListener(packet(frame.getUint8(1),0,22));};
+  const pending=lamp.command('brightness',22),rejected=assert.rejects(pending,/disconnected/);await queued;
+  await lamp.disconnect();await rejected;radio.write=originalWrite;await lamp.connect();
+  const current=lamp.state;release();await new Promise(resolve=>setTimeout(resolve,80));
+  assert.equal(lamp.state,current);assert.equal(lamp.state.brightness,100);assert.equal(lamp.pending,null);assert.equal(lamp.id,'lamp-1');await lamp.disconnect();
+});
 test('timeout disconnects and queued changes never replay', async () => {
   const radio = new Radio(); const lamp = new LampTransport(radio, { timeout: 25 });
   await lamp.connect(); radio.reply = false;
@@ -91,6 +150,41 @@ test('timeout disconnects and queued changes never replay', async () => {
   assert(results.every(r => r.status === 'rejected'));
   assert.match(results[0].reason.message, /confirm/); assert.equal(lamp.id, null);
   assert.equal(radio.writes.length, 2);
+});
+test('a lost notification recovers only the matching cached acknowledgment without replay', async () => {
+  class ReadbackRadio extends Radio {
+    cached=packet(19);
+    async read(id,service,char) { assert.equal(char,STATE);return this.cached; }
+    async write(id,service,char,frame) {
+      this.writes.push([...new Uint8Array(frame.buffer)]);
+      this.cached=packet(frame.getUint8(1),this.result,frame.getUint8(2)===2?frame.getUint8(3):100);
+    }
+  }
+  const radio=new ReadbackRadio(),lamp=new LampTransport(radio,{timeout:40});
+  await lamp.connect();assert.equal(radio.writes[0][1],20);
+  const state=await lamp.command('brightness',173);
+  assert.equal(state.brightness,173);assert.equal(radio.writes.length,2);
+  radio.result=4;await assert.rejects(lamp.command('saveDefaults'),/could not save/);
+  assert.equal(lamp.id,'lamp-1');await lamp.disconnect();
+});
+test('a stale readback cannot claim success for an unprocessed command', async () => {
+  class StaleRadio extends Radio {
+    async read(id,service,char) { assert.equal(char,STATE);return packet(1); }
+  }
+  const radio=new StaleRadio(),lamp=new LampTransport(radio,{timeout:40});
+  await lamp.connect();radio.reply=false;
+  await assert.rejects(lamp.command('power',0),/confirm/);
+  assert.equal(lamp.id,null);assert.equal(radio.writes.length,2);
+});
+test('readback finishing after disconnect cannot acknowledge a new connection', {timeout:2000}, async () => {
+  const radio=new Radio(),lamp=new LampTransport(radio,{timeout:500});await lamp.connect();
+  radio.reply=false;let release,markReadStarted;
+  const readStarted=new Promise(resolve=>{markReadStarted=resolve;});
+  radio.read=()=>new Promise(resolve=>{release=resolve;markReadStarted();});
+  const command=lamp.command('power',0),rejected=assert.rejects(command,/disconnected/);
+  await readStarted;assert.equal(typeof release,'function');
+  await lamp.disconnect();await rejected;
+  release(packet(2));await new Promise(resolve=>setImmediate(resolve));assert.equal(lamp.state,null);
 });
 test('disconnect rejects pending command and ignores an old connection callback', async () => {
   const radio = new Radio(); const lamp = new LampTransport(radio);

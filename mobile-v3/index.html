@@ -1,0 +1,478 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f8f5ed">
+  <title>CoolLamp Redesign Preview</title>
+  <script type="module" src="./src/entry.js"></script>
+</head>
+<body>
+  <main>
+    <!-- preview-only -->
+    <section id="staging-provider-test-profiles" class="device-panel" hidden>
+      <label for="staging-provider-test-profile">Staging test profile</label>
+      <select id="staging-provider-test-profile">
+        <option value="">Existing staging profile</option>
+        <option value="google">Google signup test</option>
+        <option value="apple">Apple signup test</option>
+        <option value="facebook">Facebook signup test</option>
+      </select>
+    </section>
+    <section id="staging-provider-test-result" class="device-panel" hidden aria-labelledby="staging-provider-test-title">
+      <h1 id="staging-provider-test-title" tabindex="-1">Signed in to staging</h1>
+      <p id="staging-provider-test-account"></p>
+      <div id="staging-provider-test-email-verification" hidden>
+        <p class="secondary-copy">Verify your email to use Home invitations.</p>
+        <button class="secondary-button" id="staging-provider-test-verify-email" type="button">Verify email</button>
+      </div>
+      <div id="staging-provider-test-home-actions" class="setup-actions" hidden>
+        <button class="secondary-button" id="staging-provider-test-people" type="button">People &amp; access</button>
+        <button class="secondary-button" id="staging-provider-test-devices" type="button">Devices</button>
+      </div>
+      <button class="secondary-button" id="staging-provider-test-add-passkey" type="button" hidden>Add passkey</button>
+      <button class="secondary-button" id="staging-provider-test-sign-out" type="button">Sign out of this test account</button>
+      <p id="staging-provider-test-feedback" class="secondary-copy" role="status"></p>
+    </section>
+    <!-- /preview-only -->
+    <p id="home-restoring" class="secondary-copy" role="status" hidden>Opening your Home…</p>
+    <section id="account-access" aria-labelledby="account-access-title" hidden>
+      <header class="page-header"><button class="text-button" id="account-back-to-lights" type="button" hidden>‹ Your lights</button><h1 id="account-access-title" tabindex="-1">Welcome to CoolLamp</h1><p id="account-access-intro" class="secondary-copy">Sign in to see every Home you own or share.</p></header>
+      <section id="account-sign-in" class="device-panel">
+        <h2>Sign in</h2>
+        <form id="account-sign-in-form">
+          <label for="account-sign-in-email">Email</label><input id="account-sign-in-email" type="email" autocomplete="username" required maxlength="254">
+          <label for="account-sign-in-password">Password</label><input id="account-sign-in-password" type="password" autocomplete="current-password" required maxlength="128">
+          <button class="primary-button" type="submit">Sign in</button>
+        </form>
+        <button class="secondary-button" id="account-passkey-sign-in" type="button" hidden>Sign in with a passkey</button>
+        <button class="text-button" id="account-forgot-password" type="button">Forgot password?</button>
+        <button class="secondary-button" id="account-open-register" type="button">Create account</button>
+      </section>
+      <section id="account-register" class="device-panel" hidden>
+        <h2>Create account</h2>
+        <form id="account-register-form">
+          <label for="account-register-name">Name</label><input id="account-register-name" autocomplete="name" required maxlength="64">
+          <label for="account-register-email">Email</label><input id="account-register-email" type="email" autocomplete="username" required maxlength="254">
+          <label for="account-register-password">Password</label><input id="account-register-password" type="password" autocomplete="new-password" required minlength="15" maxlength="128" aria-describedby="account-password-help">
+          <p id="account-password-help" class="secondary-copy">Use at least 15 characters. Spaces and passphrases are welcome.</p>
+          <button class="primary-button" type="submit">Continue</button>
+        </form>
+        <button class="text-button" id="account-open-sign-in" type="button">I already have an account</button>
+      </section>
+      <section id="account-provider-register" class="device-panel" aria-labelledby="account-provider-register-title" hidden>
+        <h2 id="account-provider-register-title">Set up your CoolLamp account</h2>
+        <p class="secondary-copy">Confirm your name and the email address you’ll verify.</p>
+        <form id="account-provider-register-form">
+          <label for="account-provider-name">Name</label><input id="account-provider-name" autocomplete="name" required maxlength="64">
+          <label for="account-provider-email">Email</label><input id="account-provider-email" type="email" autocomplete="email" autocapitalize="none" required maxlength="254">
+          <button class="primary-button" type="submit">Continue</button>
+        </form>
+        <button class="text-button" id="account-provider-register-back" type="button">Back to sign in</button>
+      </section>
+      <section id="account-verify" class="device-panel" hidden>
+        <h2 id="verification-title">Verify your email</h2><p id="account-development-code" class="secondary-copy"></p>
+        <form id="account-verify-form"><label for="account-verification-code">Verification code</label><input id="account-verification-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required><button class="primary-button" type="submit">Verify code</button></form>
+        <button class="text-button" id="account-verification-back" type="button">Start again</button>
+      </section>
+      <section id="account-reset-request" class="device-panel" hidden>
+        <h2>Reset password</h2><p class="secondary-copy">We’ll send reset instructions if this email has a password account.</p>
+        <form id="account-reset-request-form"><label for="account-reset-email">Email</label><input id="account-reset-email" type="email" autocomplete="username" required maxlength="254"><button class="primary-button" type="submit">Send reset instructions</button></form>
+        <button class="text-button" id="account-reset-cancel" type="button">Back to sign in</button>
+      </section>
+      <section id="account-reset-complete" class="device-panel" hidden>
+        <h2>Choose a new password</h2><p id="account-development-reset" class="secondary-copy"></p>
+        <form id="account-reset-complete-form"><label for="account-reset-code">Reset code</label><input id="account-reset-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{8}" maxlength="8" required><label for="account-reset-password">New password</label><input id="account-reset-password" type="password" autocomplete="new-password" minlength="15" maxlength="128" required><button class="primary-button" type="submit">Reset password</button></form>
+      </section>
+      <section id="account-provider-actions" class="device-panel"><h2>Or continue with</h2><div class="provider-actions"><button class="secondary-button" data-provider="apple" type="button">Apple</button><button class="secondary-button" data-provider="google" type="button">Google</button><button class="secondary-button" data-provider="facebook" type="button">Facebook</button></div><p id="account-provider-preview-notice" class="secondary-copy">Provider sign-in is unavailable in this preview.</p>
+        <!-- preview-only -->
+        <button class="secondary-button" id="staging-provider-test-passkey-sign-in" type="button" hidden>Sign in with a passkey</button>
+        <!-- /preview-only -->
+      </section>
+      <p id="account-feedback" class="secondary-copy" role="status" aria-live="polite"></p>
+    </section>
+
+    <section id="home" aria-labelledby="home-title" hidden>
+      <header class="page-header"><div class="section-heading"><div><h1 id="home-title" tabindex="-1">Your lights</h1><select id="home-selector" aria-label="Selected Home" hidden></select></div><button class="text-button" id="open-settings" type="button">Settings</button></div></header>
+      <p class="secondary-copy" id="home-change-feedback" role="status"></p>
+      <button type="button" id="check-home-change" class="secondary-button" hidden>Check pending change</button>
+      <section id="home-account-empty" class="device-panel" hidden><h2>Create your first Home</h2><p class="secondary-copy">A Home keeps its devices, people, Rooms, and groups separate from every other Home.</p><form id="create-home-form"><label for="create-home-name">Home name</label><input id="create-home-name" required maxlength="64" value="My home"><button class="primary-button" type="submit">Create Home</button></form></section>
+      <p id="home-saved-view" class="secondary-copy" role="status" hidden>Showing your saved Home. Lights with local access are still available.</p>
+      <button id="open-lamp-offers" class="secondary-button devices-entry" type="button" hidden>Lamp invitations</button>
+      <section id="home-groups" aria-label="Group controls" hidden></section>
+      <section id="home-shared-groups" aria-label="Shared Home groups" hidden></section>
+      <ul id="home-lamp-shortcuts" class="device-list home-shortcuts" aria-label="Lamp shortcuts" hidden></ul>
+      <button class="primary-button devices-entry" id="home-add-first-lamp" type="button" hidden>Add your first lamp</button>
+      <p class="visually-hidden" id="home-setup-status" role="status"></p>
+      <button class="secondary-button devices-entry" id="open-devices" type="button">Devices <span aria-hidden="true">›</span></button>
+      <button class="secondary-button devices-entry" id="open-updates" type="button" aria-describedby="home-update-description">
+        Updates <span class="updates-count" id="home-update-count" aria-hidden="true" hidden></span>
+        <span class="updates-count" id="home-update-activity" aria-hidden="true" hidden>Updating</span><span aria-hidden="true">›</span>
+      </button>
+      <p class="visually-hidden" id="home-update-description"></p>
+      <!-- preview-only -->
+      <p class="preview-version">CoolLamp Redesign Preview · Build 26</p>
+      <!-- /preview-only -->
+    </section>
+
+    <section id="settings" hidden aria-labelledby="settings-title">
+      <header class="page-header"><button class="text-button" id="settings-home" type="button">‹ Home</button><h1 id="settings-title" tabindex="-1">Settings</h1></header>
+      <button class="secondary-button devices-entry" id="open-people-access" type="button">People &amp; access <span aria-hidden="true">›</span></button>
+      <button class="secondary-button devices-entry" id="settings-sign-in" type="button" hidden>Sign in to share a Home</button>
+      <p class="secondary-copy">Invite people, review phones, and manage access to this Home.</p>
+      <p id="settings-account" class="secondary-copy"></p>
+      <section id="settings-email-verification" class="device-panel" hidden>
+        <p class="secondary-copy">Verify your email to use Home invitations.</p>
+        <button class="secondary-button" id="settings-verify-email" type="button">Verify email</button>
+      </section>
+      <p id="settings-change-feedback" class="secondary-copy" role="status"></p>
+      <section id="settings-sign-in-methods" class="device-panel" hidden>
+        <h2>Sign-in methods</h2>
+        <button class="secondary-button" id="settings-add-passkey" type="button" hidden>Add passkey</button>
+        <div class="provider-actions" id="settings-provider-links" hidden>
+          <button class="secondary-button" data-provider="apple" type="button" hidden>Link Apple</button>
+          <button class="secondary-button" data-provider="google" type="button" hidden>Link Google</button>
+          <button class="secondary-button" data-provider="facebook" type="button" hidden>Link Facebook</button>
+        </div>
+        <p class="secondary-copy" id="settings-sign-in-feedback" role="status"></p>
+      </section>
+      <section id="settings-homes" class="device-panel" hidden><h2>Homes</h2><p class="secondary-copy">Keep separate properties and shared Homes isolated.</p><form id="create-additional-home-form"><label for="create-additional-home-name">New Home name</label><input id="create-additional-home-name" required maxlength="64"><button class="secondary-button" type="submit">Create another Home</button></form></section>
+    </section>
+
+    <section id="people-access" hidden aria-labelledby="people-access-title">
+      <header class="page-header"><button class="text-button" id="people-settings" type="button">‹ Settings</button><h1 id="people-access-title" tabindex="-1">People &amp; access</h1><p id="people-home-name" class="secondary-copy"></p></header>
+      <p class="development-notice">Development service · Simulated devices</p>
+      <section id="people-signed-in" class="device-panel" hidden>
+        <div class="section-heading"><div><h2>Account</h2><p id="people-account" class="secondary-copy"></p></div><button id="people-sign-out" class="text-button" type="button">Sign out</button></div>
+      </section>
+      <section id="active-sessions" class="device-panel" hidden>
+        <h2>Signed-in sessions</h2>
+        <p class="secondary-copy">End a session to require sign-in again. To remove someone’s Home access, remove their membership.</p>
+        <ul id="session-list" class="access-list"></ul>
+      </section>
+      <button id="refresh-people" type="button" class="text-button">Refresh access</button>
+      <section id="people-email-verification" class="device-panel" hidden>
+        <p class="secondary-copy">Verify your email to use Home invitations.</p>
+        <button class="secondary-button" id="people-verify-email" type="button">Verify email</button>
+      </section>
+      <section id="pending-invitations" class="device-panel" hidden>
+        <h2>Invitations</h2><ul id="pending-invitation-list" class="access-list"></ul>
+      </section>
+      <p id="people-no-home" class="device-panel" hidden>No Home is connected to this account yet. Ask the owner to invite this email address.</p>
+      <section id="people-home-content" hidden>
+        <section class="device-panel" id="lamp-access" hidden>
+          <h2>Lamp access</h2>
+          <p class="secondary-copy" id="lamp-access-help"></p>
+          <ul class="access-list" id="lamp-access-list"></ul>
+          <p class="secondary-copy" id="lamp-access-feedback" role="status" aria-live="polite"></p>
+        </section>
+        <button id="connect-current-home" class="primary-button" type="button" hidden>Connect current lights</button>
+        <section class="device-panel"><h2>People</h2><ul id="people-list" class="access-list"></ul></section>
+        <section id="people-invitations" class="device-panel" hidden><h2>Pending invitations</h2><ul id="people-invitation-list" class="access-list"></ul></section>
+        <section id="invite-panel" class="device-panel" hidden>
+          <h2>Invite someone</h2>
+          <p id="invite-scope" class="secondary-copy">Members can control power, brightness, effects, Rooms, groups, Scenes, and ordinary schedules. They can’t manage people, Wi-Fi, setup, or updates.</p>
+          <form id="invite-form">
+            <label for="invite-name">Name</label><input id="invite-name" required maxlength="64">
+            <label for="invite-email">Verified email</label><input id="invite-email" type="email" required maxlength="254">
+            <fieldset id="invite-lamp-access" class="invite-lamp-access" hidden>
+              <legend>Lamp access</legend>
+              <label><input id="invite-selected-lamps" type="radio" name="invite-lamp-mode" value="selected" checked> Choose lamps</label>
+              <div id="invite-lamp-list" class="invite-lamp-list"></div>
+              <label><input id="invite-all-lamps" type="radio" name="invite-lamp-mode" value="all"> All lamps, including lamps added later</label>
+            </fieldset>
+            <button class="primary-button" type="submit">Create invitation</button>
+          </form>
+        </section>
+      </section>
+      <p id="people-feedback" class="secondary-copy" role="status" aria-live="polite"></p>
+    </section>
+
+    <dialog id="confirm-home-access" class="device-room-dialog device-panel" aria-labelledby="confirm-home-access-title">
+      <h2 id="confirm-home-access-title">Confirm it’s you</h2>
+      <p id="confirm-home-access-purpose" class="secondary-copy"></p>
+      <form id="confirm-home-access-form">
+        <label for="confirm-home-access-password">CoolLamp password</label>
+        <input id="confirm-home-access-password" type="password" autocomplete="current-password" required>
+        <button id="confirm-home-access-submit" class="primary-button" type="submit">Confirm</button>
+      </form>
+      <div class="setup-actions">
+        <button id="confirm-home-access-passkey" class="secondary-button" type="button" hidden>Use a passkey</button>
+        <button id="confirm-home-access-cancel" class="text-button" type="button">Cancel</button>
+      </div>
+      <p id="confirm-home-access-feedback" class="secondary-copy" role="status"></p>
+    </dialog>
+
+    <section id="devices" hidden aria-labelledby="devices-title">
+      <header class="page-header">
+        <button class="text-button" id="devices-home" type="button">‹ Home</button>
+        <div class="section-heading"><h1 id="devices-title" tabindex="-1">Devices</h1><button class="primary-button" id="add-device-button" type="button">Add device</button></div>
+      </header>
+      <button class="secondary-button devices-entry" id="create-group" type="button">Create group <span aria-hidden="true">›</span></button>
+      <div id="devices-empty" class="device-panel"><h2>No devices added yet</h2><p class="secondary-copy">Set up a lamp to see and manage it here.</p></div>
+      <ul id="device-list" class="device-list" aria-label="Home devices"></ul>
+      <button class="secondary-button devices-entry" id="devices-open-updates" type="button">Updates <span aria-hidden="true">›</span></button>
+      <p id="devices-feedback" class="secondary-copy devices-feedback" role="status"></p>
+      <dialog id="device-room-dialog" class="device-room-dialog device-panel" aria-labelledby="device-room-title">
+        <h2 id="device-room-title">Assign room</h2>
+        <form id="device-room-form">
+          <label for="device-room-input">Room name</label>
+          <input id="device-room-input" name="room" type="text" maxlength="48" required>
+          <p id="device-room-error" class="secondary-copy" role="alert"></p>
+          <div class="setup-actions">
+            <button id="device-room-save" class="primary-button" type="submit">Save room</button>
+            <button id="device-room-cancel" class="secondary-button" type="button">Cancel</button>
+          </div>
+        </form>
+      </dialog>
+    </section>
+
+    <section id="updates" aria-labelledby="updates-title" hidden>
+      <header class="page-header">
+        <button class="text-button" id="updates-back" type="button">‹ Home</button>
+        <div class="section-heading updates-heading">
+          <h1 id="updates-title" tabindex="-1">Updates</h1>
+          <button class="secondary-button" id="updates-check-all" type="button" hidden>Check all</button>
+        </div>
+      </header>
+      <p class="device-panel" id="updates-empty" hidden>Set up a device to see its firmware version and updates.</p>
+      <ul id="updates-list" class="device-list" aria-label="Device updates"></ul>
+      <p class="updates-feedback secondary-copy" id="updates-feedback" role="status"></p>
+      <p class="visually-hidden" id="updates-announcement" aria-live="polite" aria-atomic="true"></p>
+    </section>
+
+    <section id="add-device" hidden aria-labelledby="add-device-title">
+      <header class="page-header"><button class="text-button" id="add-device-back" type="button">‹ Devices</button><h1 id="add-device-title" tabindex="-1">Add device</h1></header>
+      <div class="device-panel" id="find-device">
+        <h2>Find your lamp</h2>
+        <p class="secondary-copy" id="find-device-status" role="status"></p>
+        <button class="primary-button" id="setup-found-lamp" type="button" hidden>Set up</button>
+        <button class="text-button" id="pair-manually" type="button">Pair manually</button>
+      </div>
+      <div class="device-panel" id="identify-device" hidden>
+        <h2>Confirm your lamp</h2>
+        <p id="identify-status" role="status"></p>
+        <div class="setup-actions">
+          <button class="secondary-button" id="identify-next" type="button" hidden>Try another lamp</button>
+          <button class="primary-button" id="identify-retry" type="button" hidden>Find lamps again</button>
+          <button class="secondary-button" id="identify-manual" type="button" hidden>Pair manually</button>
+        </div>
+      </div>
+      <div class="device-panel" id="pair-device" hidden>
+        <h2>Find your lamp</h2>
+        <p class="secondary-copy">Hold the lamp’s knob until it flashes blue, then release. Use the knob on the lamp you want to add.</p>
+        <p class="secondary-copy" id="pair-device-repair-help" hidden></p>
+        <button class="primary-button" id="find-pairing-lamp" type="button">Find lamp</button>
+        <p class="secondary-copy" id="pair-device-status" role="status"></p>
+        <ul class="device-list" id="pair-device-results" aria-label="Lamps ready to pair"></ul>
+      </div>
+      <div class="device-panel" id="setup-reconnect" hidden>
+        <h2>Continue setting up your lamp</h2>
+        <p class="secondary-copy" id="setup-reconnect-status" role="status"></p>
+        <button class="secondary-button" id="setup-reconnect-retry" type="button" hidden>Try again</button>
+        <button class="secondary-button" id="setup-reconnect-repair" type="button" hidden>Pair this lamp again</button>
+      </div>
+      <div class="device-panel" id="setup-network" hidden>
+        <h2 id="setup-network-title">Connect to home Wi-Fi</h2>
+        <p class="secondary-copy" id="setup-network-help" hidden>Keep your phone near the lamp while it joins a different network. Your lamp keeps its name, room, and group.</p>
+        <div class="wifi-progress" id="setup-network-progress" role="status" hidden>
+          <span class="wifi-spinner" aria-hidden="true"></span><span id="setup-network-progress-copy"></span>
+        </div>
+        <p class="secondary-copy" id="setup-network-status" role="status"></p>
+        <form id="setup-network-form" autocomplete="off">
+          <div class="wifi-fields" id="setup-network-fields" hidden>
+            <label for="setup-nearby">Wi-Fi network</label>
+            <select id="setup-nearby"></select>
+            <div class="wifi-field" id="setup-ssid-field" hidden>
+              <label for="setup-ssid">Network name</label>
+              <input id="setup-ssid" autocapitalize="none" spellcheck="false">
+            </div>
+            <div class="wifi-field" id="setup-password-field" hidden>
+              <label for="setup-pass">Wi-Fi password</label>
+              <input id="setup-pass" type="password" autocomplete="off" autocapitalize="none" spellcheck="false">
+              <p class="secondary-copy" id="setup-pass-hint" hidden>Leave blank for a network without a password.</p>
+            </div>
+            <button class="primary-button" id="setup-join-wifi" type="submit" disabled>Join Wi-Fi</button>
+            <button class="text-button" id="setup-scan-again" type="button" hidden>Scan again</button>
+          </div>
+          <div class="setup-actions">
+            <button class="primary-button" id="setup-check-wifi-change" type="button" hidden>Check connection</button>
+            <button class="text-button" id="setup-skip-wifi" type="button">Use Bluetooth for now</button>
+          </div>
+        </form>
+      </div>
+      <div class="device-panel" id="setup-identity" hidden>
+        <h2>Name your lamp</h2>
+        <form id="setup-identity-form">
+          <label for="setup-name">Lamp name</label>
+          <input id="setup-name" maxlength="40" required>
+          <label for="setup-room">Room (optional)</label>
+          <input id="setup-room" maxlength="40">
+          <p class="secondary-copy" id="setup-identity-status" role="status"></p>
+          <button class="primary-button" type="submit">Continue</button>
+          <button class="secondary-button" id="setup-identity-repair" type="button" hidden>Pair this lamp again</button>
+        </form>
+      </div>
+      <section class="device-panel" id="setup-update" aria-labelledby="setup-update-title" hidden>
+        <h2 id="setup-update-title" tabindex="-1">Lamp update</h2>
+        <p class="secondary-copy" id="setup-update-status" role="status"></p>
+        <progress id="setup-update-progress" max="100" aria-label="Lamp update progress" hidden></progress>
+        <div class="setup-actions">
+          <button class="primary-button" id="setup-update-install" type="button" hidden>Update lamp</button>
+          <button class="secondary-button" id="setup-update-finish" type="button">Finish setup</button>
+        </div>
+      </section>
+    </section>
+
+    <section id="device-detail" hidden aria-labelledby="device-detail-title">
+      <header class="page-header"><button class="text-button" id="detail-devices" type="button">‹ Devices</button><h1 id="device-detail-title" tabindex="-1">Lamp</h1><p id="detail-room"></p></header>
+      <div class="device-panel device-detail-panel">
+        <div id="detail-device-art" class="device-detail-art" aria-hidden="true"></div>
+        <h2 id="detail-effect">Checking lamp…</h2>
+        <p id="detail-status" class="secondary-copy" role="status"></p>
+        <button class="secondary-button" id="detail-connect-wifi" type="button" hidden>Connect to Wi-Fi</button>
+        <button class="secondary-button" id="detail-change-wifi" type="button" hidden>Change Wi-Fi</button>
+      </div>
+      <div id="detail-controls" class="device-panel detail-controls" hidden>
+        <div class="section-heading"><h2 id="detail-controls-title">Lamp controls</h2></div>
+        <button class="primary-button" type="button" id="detail-power"></button>
+        <div class="brightness-control" id="detail-brightness-control" hidden>
+          <div class="section-heading"><label for="detail-brightness">Brightness</label><span id="detail-brightness-value" aria-hidden="true"></span></div>
+          <input id="detail-brightness" type="range" min="1" max="100">
+        </div>
+        <div id="detail-effects">
+          <h2 class="group-effects-title" id="detail-effects-title">Effect</h2>
+          <div id="detail-effect-wheel-picker" hidden>
+            <div class="effect-wheel-frame">
+              <div id="detail-effect-wheel" class="effect-wheel" role="listbox" tabindex="0"
+                aria-labelledby="detail-effects-title" aria-describedby="detail-effect-wheel-help"></div>
+            </div>
+            <p id="detail-effect-wheel-help" class="effect-wheel-help secondary-copy">Swipe or tap to choose.</p>
+          </div>
+          <p id="detail-effect-catalog-status" class="secondary-copy" role="status"></p>
+          <button class="text-button" id="detail-effect-catalog-retry" type="button" hidden>Try again</button>
+        </div>
+      </div>
+      <p id="detail-feedback" class="secondary-copy detail-feedback" role="status"></p>
+      <form id="detail-access-form" class="wifi-fields" autocomplete="off" hidden>
+        <div class="wifi-field">
+          <label for="detail-access-password">Lamp access password</label>
+          <input id="detail-access-password" type="password" autocomplete="off" autocapitalize="none" spellcheck="false" required aria-describedby="detail-access-help">
+          <p class="secondary-copy" id="detail-access-help">Use the password for this lamp’s setup page.</p>
+        </div>
+        <button class="primary-button" type="submit">Connect to lamp</button>
+      </form>
+      <button class="secondary-button" id="detail-refetch" type="button" hidden>Check connection</button>
+      <button class="secondary-button" id="detail-people-access" type="button" hidden>Open People &amp; access</button>
+      <button class="primary-button" id="detail-resume-setup" type="button" hidden>Finish setup</button>
+      <button class="secondary-button detail-group-action" id="detail-repair-pairing" type="button" hidden>Pair this lamp again</button>
+      <button class="secondary-button detail-group-action" id="detail-open-group" type="button" hidden>Open group</button>
+      <button class="secondary-button detail-group-action" id="detail-use-separately" type="button" hidden>Use separately</button>
+      <button class="secondary-button detail-group-action" id="detail-return-to-group" type="button" hidden>Return to group</button>
+      <details id="return-support" hidden>
+        <summary>Return to group details</summary>
+        <p class="secondary-copy" id="return-support-result"></p>
+      </details>
+      <button class="text-button detail-forget" id="detail-forget" type="button">Forget lamp</button>
+      <section class="device-panel forget-confirmation" id="forget-confirmation" aria-labelledby="forget-title" hidden>
+        <h2 id="forget-title" tabindex="-1">Forget lamp?</h2>
+        <p class="secondary-copy" id="forget-copy"></p>
+        <div class="setup-actions">
+          <button class="secondary-button" id="keep-lamp" type="button">Keep lamp</button>
+          <button class="secondary-button" id="confirm-forget-lamp" type="button">Forget lamp</button>
+        </div>
+        <p class="secondary-copy" id="forget-status" role="status"></p>
+      </section>
+    </section>
+
+    <section id="group" hidden aria-labelledby="group-title">
+      <header class="page-header"><button class="text-button" id="back" type="button">‹ Home</button><p id="group-room" hidden></p><h1 id="group-title" tabindex="-1">Group</h1></header>
+      <section class="group-light" aria-labelledby="effects-title">
+        <div class="section-heading"><h2 id="effects-title">Group controls</h2><button class="text-button" id="group-power" type="button" aria-disabled="true">Group power</button></div>
+        <div class="group-state"><p id="connection-state" role="status"></p><p id="confirmed-state"></p></div>
+        <button class="text-button group-devices-link" id="group-open-devices" type="button" hidden>Open Devices</button>
+        <div class="brightness-control group-brightness" id="group-brightness-control" hidden>
+          <div class="section-heading"><label for="group-brightness">Brightness</label><span id="group-brightness-value" aria-hidden="true"></span></div>
+          <input id="group-brightness" type="range" min="1" max="100">
+        </div>
+        <section class="group-effect-controls" id="group-effect-controls" aria-labelledby="group-effects-title">
+          <h2 class="group-effects-title" id="group-effects-title" tabindex="-1">Change effect</h2>
+          <div class="group-effect-picker" id="group-effect-picker" hidden>
+            <div class="group-effect-modes" role="group" aria-label="Playback style">
+              <button class="secondary-button" id="group-mode-mirror" type="button" aria-pressed="false">Mirror</button>
+              <button class="secondary-button" id="group-mode-across" type="button" aria-pressed="false">Across the room</button>
+            </div>
+            <p id="group-effect-mode-detail" class="secondary-copy"></p>
+            <p id="group-effect-playing" class="secondary-copy" role="status" hidden></p>
+            <div class="effect-wheel-frame">
+              <div id="group-effect-wheel" class="effect-wheel" aria-label="Group effects" aria-describedby="group-effect-help"></div>
+            </div>
+            <p class="effect-wheel-help secondary-copy" id="group-effect-help">Swipe or tap to choose.</p>
+          </div>
+          <p id="group-effect-unavailable" class="secondary-copy">Connect to the main lamp to load effects.</p>
+        </section>
+        <div class="feedback-row"><p id="status" role="status"></p><button class="secondary-button" type="button" id="check-status">Check status</button></div>
+      </section>
+      <section class="group-members" aria-labelledby="membership-title">
+        <div class="section-heading"><h2 id="membership-title">Group membership</h2><span class="secondary-copy" id="pending-count"></span></div>
+        <button id="add-group-lamps" class="secondary-button" type="button" disabled>Add lamps</button>
+        <ul id="playing-group-lamps" class="group-lamp-list" aria-label="Lamps in this group"></ul>
+        <p class="secondary-copy" id="unavailable-member-note" hidden>This group keeps a lamp’s place until the lamp reconnects and confirms it left.</p>
+        <button id="check-removals" class="secondary-button" type="button">Check pending removals</button>
+        <button id="check-offline-removal" class="secondary-button" type="button" hidden>Check removal result</button>
+        <p class="secondary-copy" id="removal-feedback" role="status"></p>
+        <details id="membership"><summary>Saved places</summary><div id="removals" class="removals"></div></details>
+      </section>
+      <details class="connection-settings" id="group-connection-settings">
+        <summary>Connection settings</summary>
+        <form id="connect-form" autocomplete="off">
+          <label for="lamp-address">Main lamp address</label><input id="lamp-address" type="text" inputmode="url" autocapitalize="none" spellcheck="false" required>
+          <label for="lamp-password">Lamp access password</label><input id="lamp-password" type="password" autocomplete="off" autocapitalize="none" spellcheck="false">
+          <p class="secondary-copy">Leave blank to use the saved or factory access password.</p>
+          <button type="submit" class="secondary-button">Connect to main lamp</button>
+        </form>
+      </details>
+      <dialog id="offline-removal-dialog" class="group-removal-dialog device-panel" aria-labelledby="offline-removal-title" aria-describedby="offline-removal-description">
+        <h2 id="offline-removal-title">Permanently remove lamp?</h2>
+        <p id="offline-removal-description">The lamp will lose its place in this group and can’t rejoin on its own.</p>
+        <p class="secondary-copy" id="offline-removal-id"></p>
+        <div class="setup-actions">
+          <button type="button" class="secondary-button" id="cancel-offline-removal" autofocus>Cancel</button>
+          <button type="button" class="secondary-button group-removal-action" id="confirm-offline-removal">Permanently remove lamp</button>
+        </div>
+      </dialog>
+    </section>
+    <dialog id="group-enrollment-dialog" class="group-enrollment-dialog device-panel" aria-labelledby="enrollment-title">
+      <h2 id="enrollment-title" tabindex="-1">Create group</h2>
+      <p id="enrollment-description" class="secondary-copy"></p>
+      <form id="enrollment-form">
+        <div id="enrollment-name-field">
+          <label for="enrollment-name">Group name (optional)</label>
+          <input id="enrollment-name" maxlength="40">
+        </div>
+        <fieldset id="enrollment-candidates">
+          <legend>Choose lamps</legend>
+        </fieldset>
+        <div class="setup-actions">
+          <button id="enrollment-submit" class="primary-button" type="submit">Create group</button>
+          <button id="enrollment-cancel" class="secondary-button" type="button">Cancel</button>
+          <button id="enrollment-refresh" class="text-button" type="button">Refresh lamps</button>
+        </div>
+      </form>
+      <p id="enrollment-status" class="secondary-copy" role="status"></p>
+      <p id="enrollment-effect-changes" class="secondary-copy" hidden></p>
+      <div id="enrollment-summary" hidden>
+        <ul id="enrollment-results" class="enrollment-results" aria-label="Group setup results"></ul>
+        <div class="setup-actions">
+          <button id="enrollment-done" class="primary-button" type="button">Done</button>
+          <button id="enrollment-check" class="secondary-button" type="button" hidden>Check status</button>
+        </div>
+      </div>
+    </dialog>
+    <aside id="nearby-lamp" class="nearby-lamp" aria-label="Nearby setup" hidden>
+      <div class="nearby-copy" aria-live="polite"><h2 id="nearby-title">New lamp nearby</h2><p class="secondary-copy">Add it to your home when you’re ready.</p></div>
+      <div class="nearby-actions"><button type="button" class="primary-button" id="nearby-setup">Set up</button><button type="button" class="text-button" id="nearby-dismiss">Not now</button></div>
+    </aside>
+  </main>
+</body>
+</html>

@@ -2,6 +2,17 @@ name: iOS TestFlight upload
 
 on:
   workflow_dispatch:
+    inputs:
+      verify_only:
+        description: Check an existing upload without building or uploading again
+        required: false
+        type: boolean
+        default: false
+      build_number:
+        description: Existing build number for verification only
+        required: false
+        type: string
+        default: '46.1'
 
 permissions:
   contents: read
@@ -12,6 +23,7 @@ concurrency:
 
 jobs:
   distribute:
+    if: ${{ inputs.verify_only != true }}
     runs-on: macos-26
     timeout-minutes: 45
     defaults:
@@ -29,12 +41,45 @@ jobs:
         run: |
           npm install --global pnpm@11.19.0
           python -m pip install codemagic-cli-tools==0.69.0
-      - name: Test and prepare app
+      - name: Test and prepare the redesigned iOS app
         run: |
           pnpm install --frozen-lockfile
           pnpm test
-          pnpm build
+          pnpm test:ios-release
+          pnpm build:ios-release
           pnpm exec cap sync ios
+      - name: Test native accessory event ordering
+        run: |
+          swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" ios/App/App/LampAccessorySelection.swift ios/tests/main.swift -o "$RUNNER_TEMP/coollamp-accessory-events"
+          "$RUNNER_TEMP/coollamp-accessory-events"
+      - name: Test resolved Wi-Fi addresses
+        run: |
+          swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" ios/App/App/LampNetworkAddress.swift ios/tests/network/main.swift -o "$RUNNER_TEMP/coollamp-network-addresses"
+          "$RUNNER_TEMP/coollamp-network-addresses"
+      - name: Test browser timer receivers in WebKit
+        run: |
+          swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" -framework AppKit -framework WebKit ios/tests/window-timers/main.swift -o "$RUNNER_TEMP/coollamp-window-timers"
+          "$RUNNER_TEMP/coollamp-window-timers" "$PWD"
+      - name: Test native firmware verification
+        run: |
+          swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" ios/App/App/LampFirmwareDigest.swift ios/tests/firmware-digest/main.swift -o "$RUNNER_TEMP/coollamp-firmware-digest"
+          "$RUNNER_TEMP/coollamp-firmware-digest"
+      - name: Test native firmware screen ownership
+        run: |
+          swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" ios/App/App/LampFirmwareScreenAwake.swift ios/tests/firmware-screen-awake/main.swift -o "$RUNNER_TEMP/coollamp-firmware-screen-awake"
+          "$RUNNER_TEMP/coollamp-firmware-screen-awake"
+      - name: Test durable firmware background journal
+        run: |
+          swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" ios/App/App/LampFirmwareBackgroundJournal.swift ios/tests/firmware-background/main.swift -o "$RUNNER_TEMP/coollamp-firmware-background"
+          "$RUNNER_TEMP/coollamp-firmware-background"
+      - name: Test short firmware handoff lease
+        run: |
+          swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" ios/App/App/LampFirmwareHandoffLease.swift ios/tests/firmware-handoff/main.swift -o "$RUNNER_TEMP/coollamp-firmware-handoff"
+          "$RUNNER_TEMP/coollamp-firmware-handoff"
+      - name: Test patched Bluetooth write backpressure
+        run: |
+          swiftc -sdk "$(xcrun --sdk macosx --show-sdk-path)" node_modules/@capacitor-community/bluetooth-le/ios/Sources/BluetoothLe/WriteWithoutResponseGate.swift ios/tests/bluetooth-write-gate/main.swift -o "$RUNNER_TEMP/coollamp-bluetooth-write-gate"
+          "$RUNNER_TEMP/coollamp-bluetooth-write-gate"
       - name: Set unique build number
         env:
           BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
@@ -78,6 +123,49 @@ jobs:
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
         run: |
           app-store-connect publish --path 'build/ios/ipa/*.ipa' --enable-package-validation
+      - name: Verify this exact build's TestFlight processing
+        timeout-minutes: 14
+        env:
+          BUILD_NUMBER: ${{ github.run_number }}.${{ github.run_attempt }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ vars.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: python tools/verify-testflight.py
+      - name: Save TestFlight verification
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-status
+          path: mobile/testflight-status.json
+          if-no-files-found: ignore
       - name: Restore runner keychain
         if: always()
         run: keychain use-login
+  verify_existing:
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.verify_only == true }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: mobile
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install read-only verification dependencies
+        run: python -m pip install 'PyJWT>=2,<3' 'requests>=2,<3' 'cryptography>=42'
+      - name: Verify the already-uploaded build
+        env:
+          BUILD_NUMBER: ${{ inputs.build_number }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ vars.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_KEY_IDENTIFIER: ${{ vars.APP_STORE_CONNECT_KEY_IDENTIFIER }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+        run: python tools/verify-testflight.py
+      - name: Save exact build status
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testflight-status
+          path: mobile/testflight-status.json
+          if-no-files-found: ignore
