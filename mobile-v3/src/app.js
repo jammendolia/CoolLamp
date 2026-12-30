@@ -5,6 +5,7 @@ import { GroupEnrollment } from './group-enrollment.js';
 import { mountGroupEnrollment } from './group-enrollment-view.js';
 import { DeviceInventory, LampDeviceSetup } from './device-inventory.js';
 import { HomeDirectory } from './home-directory.js';
+import { HomeRecovery } from './home-recovery.js';
 import { readLegacyHomeMigration } from './legacy-home-migration.js';
 import { LampNearbyDiscovery, shareLampRadio } from './nearby-discovery.js';
 import { lampAccessoryAuthorization } from './lamp-accessory-authorization.js';
@@ -118,6 +119,17 @@ if (household?.live && isNative) {
     household.sharedLamps = new SharedLampAccess({ client: household, setup, native, credential, http: CapacitorHttp, envelopeCrypto });
   }
 }
+const recovery = household?.live && isNative ? new HomeRecovery({
+  client: household, inventory, directory, setup, storage: profileStorage ?? globalThis.localStorage,
+  credential: Capacitor.getPlatform() === 'ios' ? credential : undefined,
+  discover: () => native.discover(),
+  onChange: () => refreshHomeScope()
+}) : null;
+if (recovery) {
+  household.recovery = recovery;
+  inventory.subscribe(() => recovery.schedule());
+  directory.subscribeRecoveryChanges(() => recovery.schedule());
+}
 const updateManager = new UpdateManager({
   directory, storage: profileStorage, transport: new UpdateTransport({ http: CapacitorHttp, credential, factoryPassword: defaultPassword,
     privateRelease: isNative ? __COOLLAMP_PREVIEW_PRIVATE_UPDATE__ : null,
@@ -128,7 +140,8 @@ const groupEffectWheel = mountEffectWheel($('group-effect-wheel'), id =>
 const maskPasswords = mountPasswordVisibility();
 const devices = mountDevices({
   inventory, directory, household, setup, updateManager, personalHome, storage: profileStorage,
-  control: linkedDeviceControl({ household, inventory, setup, personalHome }),
+  control: linkedDeviceControl({ household, inventory, setup, personalHome,
+    restoreOwnerLamp: recovery ? (id, signal) => recovery.restoreLamp(id, signal) : undefined }),
   discovery: new LampNearbyDiscovery(lampRadio),
   authorization,
   isNative,
@@ -152,6 +165,7 @@ if (Capacitor.getPlatform() === 'ios') {
     if (available === false) wifiReads.abort();
     else if (wifiReads.signal.aborted) wifiReads = new AbortController();
     devices.wifiPathChanged();
+    if (available === true) recovery?.check();
   };
   const readWifiPath = async () => {
     const revision = ++pathRevision;
@@ -217,7 +231,13 @@ function refreshHomeScope() {
   devices.refresh();
   renderHomeGroups();
 }
-household?.subscribe(refreshHomeScope);
+household?.subscribe(() => {
+  recovery?.check();
+  refreshHomeScope();
+});
+if (recovery) document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'hidden') recovery.check();
+});
 mountUpdateBadge({ manager: updateManager });
 let backgroundUpdateSignal = new AbortController();
 let updateTimer;

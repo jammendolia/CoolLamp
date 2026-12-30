@@ -263,6 +263,79 @@ function fixture({ setupGrant, extendedCatalog = false, credential, authorizatio
     loseConnection() { disconnect(); } };
 }
 
+test('owner recovery verifies a saved LAN route and controls the lamp without Bluetooth', async () => {
+  const password = 'fixture-custom-lamp-password';
+  const credential = async options => {
+    assert.deepEqual(options, { id });
+    return { value: password };
+  };
+  const f = fixture({ credential });
+  f.lamp.accessPassword = password;
+  const metadata = { id, name: 'Restored lamp', room: 'Den', style: 'generic' };
+  const route = { wifiAddress: 'http://192.168.80.51', factoryWifiAccess: false, accessoryId, accessoryManaged: true };
+  const verified = await f.setup.restoreVerifiedRoute(metadata, route);
+  assert.equal(verified, f.inventory.get(id));
+  assert.deepEqual([verified.name, verified.room, verified.style], ['Restored lamp', 'Den', 'treble-clef']);
+  assert.equal(verified.accessoryId, null);
+  assert.deepEqual(f.httpCalls, [{ path: '/api/descriptor', method: 'GET' }, { path: '/api/revision', method: 'GET' }]);
+  assert.equal((await f.setup.setPower(id, true)).state.power, true);
+  assert.deepEqual(f.connections, []);
+  const performedReads = f.httpCalls.length;
+  assert.equal(await f.setup.restoreVerifiedRoute({ ...metadata, room: 'Obsolete' }, { ...route, wifiAddress: '192.168.80.70' }), verified);
+  assert.equal(f.httpCalls.length, performedReads);
+});
+
+test('owner recovery keeps custom passwords off discovered addresses and rejects a different lamp', async () => {
+  const metadata = { id, name: 'Restored lamp', room: '' };
+  const route = { wifiAddress: '192.168.80.51', factoryWifiAccess: true };
+  const custom = fixture({ credential: async () => ({ value: 'fixture-custom-secret' }) });
+  await assert.rejects(custom.setup.restoreVerifiedRoute(metadata, route, { discovered: true }), { needsPassword: true });
+  assert.deepEqual(custom.httpCalls, []);
+  assert.deepEqual(custom.inventory.items, []);
+
+  const f = fixture();
+  f.lamp.accessPassword = 'coollamp';
+  f.lamp.lanId = otherId;
+  await assert.rejects(f.setup.restoreVerifiedRoute(metadata, route, { discovered: true }), /Invalid lamp descriptor/);
+  assert.deepEqual(f.inventory.items, []);
+  f.lamp.lanId = id;
+  assert.equal((await f.setup.restoreVerifiedRoute(metadata, route, { discovered: true })).id, id);
+});
+
+test('owner recovery preserves explicit Forget and discards a proof when its Home changes', async () => {
+  const metadata = { id, name: 'Restored lamp', room: '' };
+  const route = { wifiAddress: '192.168.80.51', factoryWifiAccess: true };
+  const f = fixture();
+  const controller = new AbortController();
+  const http = { async request(options) {
+    const result = await f.http.request(options);
+    if (new URL(options.url).pathname === '/api/revision') controller.abort(Error('Home changed'));
+    return result;
+  } };
+  const setup = new LampDeviceSetup({ ble: f.ble, http, inventory: f.inventory });
+  await assert.rejects(setup.restoreVerifiedRoute(metadata, route, { signal: controller.signal }), /Home changed/);
+  assert.deepEqual(f.inventory.items, []);
+  await f.setup.restoreVerifiedRoute(metadata, route);
+  f.inventory.forget(id);
+  const performedReads = f.httpCalls.length;
+  await assert.rejects(f.setup.restoreVerifiedRoute(metadata, route), /not saved for recovery/);
+  assert.equal(f.httpCalls.length, performedReads);
+  assert.equal(f.inventory.wasForgotten(id), true);
+});
+
+test('inventory subscribers see completed saves and forgets without observing scope switches', async () => {
+  const { inventory, data, storage } = fixture();
+  inventory.subscribe(() => { throw Error('Subscriber error'); });
+  const snapshots = [];
+  const unsubscribe = inventory.subscribe(() => snapshots.push([inventory.items.length, JSON.parse([...data.values()][0]).length]));
+  inventory.saveVerified({ id, name, room: '', accessoryId, setupComplete: true }, id);
+  inventory.selectStorage(storage);
+  inventory.forget(id);
+  unsubscribe();
+  inventory.saveVerified({ id, name, room: '', accessoryId, setupComplete: true }, id);
+  assert.deepEqual(snapshots, [[1, 1], [0, 1]]);
+});
+
 test('explicit pairing verifies the protected ID before saving and deduplicates the directory', async () => {
   const f = fixture();
   assert.deepEqual(f.inventory.items, []);

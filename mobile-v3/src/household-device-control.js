@@ -2,7 +2,7 @@ import { createHouseholdControlRouter } from './household-control-route.js';
 
 const operations = ['read', 'effects', 'setPower', 'setBrightness', 'selectEffect'];
 
-export function linkedDeviceControl({ household, inventory, setup, personalHome = () => false }) {
+export function linkedDeviceControl({ household, inventory, setup, personalHome = () => false, restoreOwnerLamp }) {
   if (!household) return setup;
   const call = (controller, { deviceId, operation, value, signal }) =>
     operation === 'read' || operation === 'effects' ?
@@ -19,7 +19,9 @@ export function linkedDeviceControl({ household, inventory, setup, personalHome 
         saved?.setupComplete && (saved.wifiAddress || saved.accessoryId);
       if (household.live && !ownerLocal) {
         if (household.view.viewer.role !== 'member' || !household.sharedLamps) {
-          throw Error('Connect this lamp on this phone in People & access.');
+          throw Error(restoreOwnerLamp && household.session?.features?.inventoryRecovery && household.view.viewer.role === 'owner'
+            ? 'This phone couldn’t restore the lamp’s connection. Check your home Wi-Fi and try again.'
+            : 'Connect this lamp on this phone in People & access.');
         }
         return { homeId, deviceId, operations, routes: ['wifi'] };
       }
@@ -31,8 +33,19 @@ export function linkedDeviceControl({ household, inventory, setup, personalHome 
       ? household.sharedLamps.run(context) : call(setup, context),
     remote: context => call(household, context)
   });
-  const operation = (name, id, value, options = {}) => {
+  const operation = async (name, id, value, options = {}) => {
     const view = household.view;
+    if (name === 'read' && restoreOwnerLamp && household.session?.features?.inventoryRecovery &&
+        view?.viewer.role === 'owner' && !household.cachedView &&
+        !inventory.get(id)?.setupComplete) {
+      const restored = await restoreOwnerLamp(id, options.signal);
+      const latest = household.view;
+      if (latest?.home.id !== view.home.id || latest?.viewer.installationId !== view.viewer.installationId ||
+          latest.viewer.role !== 'owner') throw Error('The selected Home changed.');
+      if (!restored && !inventory.get(id)?.setupComplete) {
+        throw Error('This phone couldn’t restore the lamp’s connection. Check home Wi-Fi and allow Local Network access for CoolLamp, then try again.');
+      }
+    }
     if (!view && personalHome()) {
       const fence = new AbortController();
       const unsubscribe = household.subscribe(() => { if (!personalHome()) fence.abort(); });

@@ -84,11 +84,11 @@ export class HouseholdServiceClient {
   }
   get homeId() { return this.view?.home.id || this.session?.homes?.[0]?.id || null; }
 
-  async request(path, { method = 'GET', body, token = this.token } = {}) {
+  async request(path, { method = 'GET', body, token = this.token, signal } = {}) {
     let response;
     try {
       response = await this.fetch(this.baseUrl + path, { method, redirect: 'error', credentials: 'omit', cache: 'no-store',
-        signal: AbortSignal.timeout(15000),
+        signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
         headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(token ? { Authorization: `Bearer ${token}` } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body) });
     } catch { throw failure('The household service could not be reached.', { code: 'service-unavailable' }); }
@@ -418,6 +418,7 @@ export class HouseholdServiceClient {
 
   async deleteAccount() {
     const token = this.token;
+    const accountId = this.session?.account?.id;
     if (!token || !this.session?.features?.accountDeletion) throw failure('Refresh your account before deleting it.');
     if (this.writing || this.pendingChange) throw failure('Check the previous Home change before continuing.');
     this.writing = true;
@@ -439,8 +440,10 @@ export class HouseholdServiceClient {
       }
       let localCleared = true;
       if (token === this.token) {
-        try { await this.clearLocalSession(); }
-        catch { localCleared = false; }
+        const cleared = await Promise.allSettled([
+          this.clearLocalSession(), this.recovery?.purgeAccount(accountId)
+        ]);
+        localCleared = cleared.every(result => result.status === 'fulfilled');
       }
       return { deleted: true, appleRevocation: result.appleRevocation, localCleared };
     } finally { this.writing = false; }

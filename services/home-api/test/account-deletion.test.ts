@@ -68,6 +68,11 @@ test('self-service deletion on the runtime role', async (t) => {
     const emptyHome = await home(leaving.sessionToken, 'Empty Home');
     const unrelatedHome = await home(other.sessionToken, 'Independent Home');
     await db.query("INSERT INTO home_lamps VALUES ($1,'aaaaaa112234','Owned lamp','Room','helix')", [emptyHome]);
+    const inventory = await request('POST', '/v1/homes/' + emptyHome + '/inventory', leaving.sessionToken, {
+      baseRevision: 0,
+      snapshot: { lamps: [{ id: 'aaaaaa112234', name: 'Owned lamp', room: 'Room', style: 'helix' }], groups: [] },
+    });
+    assert.equal(inventory.statusCode, 200, inventory.body);
     const leftInvite = await invite(leaving.sessionToken, emptyHome, other.email);
     const incomingInvite = await invite(other.sessionToken, unrelatedHome, leaving.email);
     await db.query(`INSERT INTO identities(provider,subject,account_id,password_hash)
@@ -106,6 +111,7 @@ test('self-service deletion on the runtime role', async (t) => {
     assert.equal((await db.query('SELECT 1 FROM accounts WHERE id=$1', [leaving.accountId])).rowCount, 0);
     assert.equal((await db.query('SELECT 1 FROM homes WHERE id=$1', [emptyHome])).rowCount, 0);
     assert.equal((await db.query('SELECT 1 FROM home_lamps WHERE home_id=$1', [emptyHome])).rowCount, 0);
+    assert.equal((await db.query('SELECT 1 FROM home_inventory WHERE home_id=$1', [emptyHome])).rowCount, 0);
     assert.equal((await db.query('SELECT 1 FROM outbox WHERE challenge_id=$1', [challengeId])).rowCount, 0);
     assert.equal((await db.query('SELECT 1 FROM invitations WHERE id IN ($1,$2)', [leftInvite, incomingInvite])).rowCount, 0);
     assert.equal((await db.query("SELECT 1 FROM provider_registrations WHERE subject='apple-test-subject'")).rowCount, 0);

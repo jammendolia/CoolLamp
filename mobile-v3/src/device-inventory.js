@@ -154,6 +154,7 @@ export class DeviceInventory {
   #storage;
   #items = new Map();
   #forgotten = new Set();
+  #listeners = new Set();
 
   constructor({ storage = globalThis.localStorage } = {}) {
     this.selectStorage(storage);
@@ -185,12 +186,20 @@ export class DeviceInventory {
   get(id) { return this.#items.get(id) ?? null; }
   wasForgotten(id) { return this.#forgotten.has(id); }
 
+  subscribe(listener) {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  }
+
   #save(next, forgotten) {
     if (this.#storage === null) throw Error('Select an owner Home before adding a lamp.');
     const dismissals = [...forgotten].map(forgottenId => ({ forgottenId }));
     this.#storage?.setItem(inventoryKey, JSON.stringify([...next.values(), ...dismissals]));
     this.#items = next;
     this.#forgotten = forgotten;
+    for (const listener of this.#listeners) {
+      try { listener(); } catch { /* A listener cannot change the outcome of a completed save. */ }
+    }
   }
 
   // Only a protected identity read may attach a route. LAN-only records never
@@ -802,6 +811,33 @@ export class LampDeviceSetup {
         style: descriptor.model.artworkFamily, firmwareVersion: descriptor.firmwareVersion, verifyWifiRoute: false }, state.target);
       this.#uncertain.delete(id);
       return this.#result(device, state, 'wifi', null);
+    }, signal);
+  }
+
+  restoreVerifiedRoute(metadata, route, { signal, discovered = false } = {}) {
+    return this.#run(async () => {
+      const { id, name, room = '', style } = metadata ?? {};
+      if (!canonical.test(id || '') || this.#inventory.wasForgotten(id)) throw Error('This lamp is not saved for recovery.');
+      const current = this.#inventory.get(id);
+      if (current?.setupComplete) return current;
+      if (current) throw Error('Finish setting up this lamp first.');
+
+      // A reconnect record is only a hint. Recovery cannot enroll an
+      // accessory or use Bonjour to send a saved custom password elsewhere.
+      const candidate = deviceRecord({ id, name, room, style, accessoryId: null, setupComplete: true,
+        wifiAddress: route?.wifiAddress, factoryWifiAccess: route?.factoryWifiAccess === true });
+      if (!candidate) throw Error('No saved Wi-Fi connection is available for this lamp.');
+      const password = await this.#wifiPassword(candidate);
+      signal?.throwIfAborted();
+      if (!password || discovered && (!candidate.factoryWifiAccess || password !== factoryPassword)) {
+        throw needsLampPassword(candidate.wifiAddress);
+      }
+      const descriptor = lampDescriptor(await this.#httpRead(candidate, '/api/descriptor', signal, 3000, password), id);
+      const state = revisionSnapshot(await this.#httpRead(candidate, '/api/revision', signal, controlRevisionMs, password), id);
+      signal?.throwIfAborted();
+      if (this.#inventory.get(id) || this.#inventory.wasForgotten(id)) throw Error('This lamp’s saved setup changed.');
+      return this.#inventory.saveVerified({ ...candidate, style: descriptor.model.artworkFamily,
+        firmwareVersion: descriptor.firmwareVersion }, state.target);
     }, signal);
   }
 
