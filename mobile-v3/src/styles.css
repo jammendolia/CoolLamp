@@ -71,6 +71,7 @@ button:is(.primary-button, .secondary-button):is(:disabled, [aria-disabled='true
   border-color: var(--disabled-border);
 }
 .group-favorite { display: grid; gap: 1rem; border: 1px solid var(--line); border-radius: 1.25rem; padding: 1rem; background: var(--card); }
+.home-new-group { display: inline-flex; align-items: center; gap: .5rem; margin-block-end: .625rem; }
 #home-groups { display: grid; gap: .625rem; }
 .home-group-heading h2 { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
 .home-group-heading .group-trash { color: var(--danger); }
@@ -164,7 +165,12 @@ button:is(.primary-button, .secondary-button):is(:disabled, [aria-disabled='true
 .device-presence { display: block; margin-top: .2rem; color: var(--ink); font-size: .875rem; font-weight: 600; }
 .device-presence[data-presence='online'] { color: var(--accent); }
 .device-row-action { color: var(--accent); font-size: .875rem; font-weight: 600; white-space: nowrap; }
-.device-room-action { display: block; min-height: 2.75rem; margin-inline-start: 3.5rem; }
+.device-row-with-room { border: 1px solid var(--line); border-radius: .875rem; background: var(--card); }
+.device-row-with-room .device-row { border: 0; background: transparent; padding-block-end: .25rem; }
+.device-row-with-room .device-room-action { display: flex; inline-size: calc(100% - 5rem); margin-inline-start: 4.25rem; }
+.device-room-action { display: inline-flex; align-items: center; gap: .45rem; min-block-size: 2.75rem; max-inline-size: 100%; padding: .375rem .25rem; font-size: .875rem; text-align: start; }
+.device-room-action span { min-inline-size: 0; overflow-wrap: anywhere; }
+.device-room-action svg { flex: none; inline-size: 1rem; block-size: 1rem; }
 .device-room-dialog { inline-size: min(22rem, calc(100% - 2rem)); color: var(--ink); }
 .device-room-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .device-room-dialog .setup-actions { margin-top: .75rem; }

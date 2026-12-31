@@ -227,7 +227,7 @@ export class HomeDirectory {
         id, kind: shared?.kind || 'lamp',
         name: customName || recovered?.name || shared?.name || observedName || label(record?.name) || seed?.name || legacy?.name || 'CoolLamp',
         room: recovered ? this.#rooms.get(id) ?? (record ? label(record.room) || recovered.room : recovered.room) :
-          shared?.room ?? this.#rooms.get(id) ?? (record ? label(record.room) : seed?.room ?? legacy?.room ?? ''),
+          sharedAccess ? shared.room : this.#rooms.get(id) ?? shared?.room ?? (record ? label(record.room) : seed?.room ?? legacy?.room ?? ''),
         style: shared?.style || (seen?.style === 'unspecified' ? null : seen?.style) || record?.style || recovered?.style || seed?.style || legacy?.style || 'generic',
         groupName: groupName || (group?.role === 1 && group.incarnation === restoredGroup?.incarnation ? restoredGroup.name : '') || seed?.groupName || (legacy && group?.role === 1 ? this.#legacyGroupNames[id] : '') || '', group,
         firmwareVersion: sharedAccess ? null : seen?.firmwareVersion ?? record?.firmwareVersion ?? seed?.firmwareVersion ?? legacy?.firmwareVersion ?? null,
@@ -313,7 +313,7 @@ export class HomeDirectory {
   }
 
   setRoom(id, room) {
-    if (!this.entry(id)) throw new Error('Choose a saved lamp to assign a room.');
+    if (this.entry(id)?.accessSource !== 'personal') throw new Error('Choose a saved lamp to assign a room.');
     if (!validRoom(room)) throw new Error('Use a room name with up to 48 bytes.');
     const next = new Map(this.#rooms);
     if (!next.has(id) && next.size >= 128) throw new Error('This preview has reached its room label limit.');

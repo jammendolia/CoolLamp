@@ -173,7 +173,7 @@ export function mountGroupEnrollment({ enrollment, allowed = () => true, destina
   $('enrollment-done').onclick = () => {
     if (busy) return;
     const result = current.result;
-    const back = current.destination ? 'group' : 'devices';
+    const back = current.destination ? 'group' : 'home';
     dialog.close();
     if (result?.leaderStatus === 'ready') void openGroup(result.leaderId, back);
   };

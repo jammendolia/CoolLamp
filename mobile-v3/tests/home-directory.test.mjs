@@ -53,6 +53,30 @@ test('an assigned room overrides the import and persists locally for a saved ide
   assert.throws(() => home.setRoom(leader, 'Invalid\nroom'), /room name/);
 });
 
+test('an owner can update and clear a linked lamp room while a shared-only room stays read-only', () => {
+  const storage = store();
+  const saved = inventory([{ ...seeds[0], room: 'Original room', setupComplete: true }]);
+  const options = { inventory: saved, storage };
+  const linked = [{ id: leader, name: 'Linked lamp', room: 'Shared room' }];
+  const directory = new HomeDirectory(options);
+  directory.setSharedDevices(linked);
+  assert.equal(directory.entry(leader).room, 'Shared room');
+
+  directory.setRoom(leader, '  Reading room  ');
+  assert.equal(directory.entry(leader).room, 'Reading room');
+  assert.equal(directory.recoveryInventory().lamps[0].room, 'Reading room');
+
+  directory.setRoom(leader, '');
+  const reopened = new HomeDirectory(options);
+  reopened.setSharedDevices(linked);
+  assert.equal(reopened.entry(leader).room, '');
+  assert.equal(reopened.recoveryInventory().lamps[0].room, '');
+
+  reopened.setSharedDevices(linked, { hidePersonal: true });
+  assert.equal(reopened.entry(leader).room, 'Shared room');
+  assert.throws(() => reopened.setRoom(leader, 'Different room'), /saved lamp/);
+});
+
 test('a created group name survives app reopen and belongs to the confirmed group incarnation', async () => {
   const storage = store();
   let sync = membership(leader);

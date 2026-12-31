@@ -123,6 +123,7 @@
       <section id="home-account-empty" class="device-panel" hidden><h2>Create your first Home</h2><p class="secondary-copy">A Home keeps its devices, people, Rooms, and groups separate from every other Home.</p><form id="create-home-form"><label for="create-home-name">Home name</label><input id="create-home-name" required maxlength="64" value="My home"><button class="primary-button" type="submit">Create Home</button></form></section>
       <p id="home-saved-view" class="secondary-copy" role="status" hidden>Showing your saved Home. Lights with local access are still available.</p>
       <button id="open-lamp-offers" class="secondary-button devices-entry" type="button" hidden>Lamp invitations</button>
+      <button class="secondary-button home-new-group" id="create-group" type="button" aria-haspopup="dialog" aria-controls="group-enrollment-dialog" hidden><span aria-hidden="true">+</span> New group</button>
       <p class="secondary-copy" id="home-group-feedback" role="status"></p>
       <section id="home-groups" aria-label="Group controls" hidden></section>
       <template id="home-group-card-template">
@@ -278,24 +279,24 @@
         <button class="text-button" id="devices-home" type="button">‹ Home</button>
         <div class="section-heading"><h1 id="devices-title" tabindex="-1">Devices</h1><button class="primary-button" id="add-device-button" type="button">Add device</button></div>
       </header>
-      <button class="secondary-button devices-entry" id="create-group" type="button">Create group <span aria-hidden="true">›</span></button>
       <div id="devices-empty" class="device-panel"><h2>No devices added yet</h2><p class="secondary-copy">Set up a lamp to see and manage it here.</p></div>
       <ul id="device-list" class="device-list" aria-label="Home devices"></ul>
       <button class="secondary-button devices-entry" id="devices-open-updates" type="button">Updates <span aria-hidden="true">›</span></button>
       <p id="devices-feedback" class="secondary-copy devices-feedback" role="status"></p>
-      <dialog id="device-room-dialog" class="device-room-dialog device-panel" aria-labelledby="device-room-title">
-        <h2 id="device-room-title">Assign room</h2>
-        <form id="device-room-form">
-          <label for="device-room-input">Room name</label>
-          <input id="device-room-input" name="room" type="text" maxlength="48" required>
-          <p id="device-room-error" class="secondary-copy" role="alert"></p>
-          <div class="setup-actions">
-            <button id="device-room-save" class="primary-button" type="submit">Save room</button>
-            <button id="device-room-cancel" class="secondary-button" type="button">Cancel</button>
-          </div>
-        </form>
-      </dialog>
     </section>
+    <dialog id="device-room-dialog" class="device-room-dialog device-panel" aria-labelledby="device-room-title">
+      <h2 id="device-room-title">Edit room</h2>
+      <form id="device-room-form">
+        <label for="device-room-input">Room name</label>
+        <input id="device-room-input" name="room" type="text" maxlength="48" aria-describedby="device-room-hint">
+        <p id="device-room-hint" class="secondary-copy" hidden>Leave blank to remove the room assignment.</p>
+        <p id="device-room-error" class="secondary-copy" role="alert"></p>
+        <div class="setup-actions">
+          <button id="device-room-save" class="primary-button" type="submit">Save room</button>
+          <button id="device-room-cancel" class="secondary-button" type="button">Cancel</button>
+        </div>
+      </form>
+    </dialog>
 
     <section id="updates" aria-labelledby="updates-title" hidden>
       <header class="page-header">
@@ -409,6 +410,7 @@
           <p id="device-detail-name-error" class="inline-name-error" role="status"></p>
         </form>
         <p id="detail-room"></p>
+        <button id="detail-edit-room" type="button" hidden></button>
       </header>
       <div class="device-panel device-detail-panel">
         <div id="detail-device-art" class="device-detail-art" aria-hidden="true"></div>

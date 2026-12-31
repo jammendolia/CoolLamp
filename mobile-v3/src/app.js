@@ -251,7 +251,6 @@ else if (previewVersion) {
     ? 'CoolLamp Integration · Staging · Build 56' : household.live ? 'CoolLamp Integration · Live account' : 'CoolLamp Integration · Local preview';
 }
 function refreshHomeScope() {
-  $('create-group').hidden = !canEnrollGroup();
   devices.refresh();
   renderHomeGroups();
 }
@@ -467,6 +466,7 @@ $('confirm-offline-removal').onclick = () => {
 };
 
 function renderHomeGroups() {
+  $('create-group').hidden = !canEnrollGroup();
   homeGroups.render();
 }
 
@@ -525,7 +525,11 @@ async function openEnrolledGroup(id, back) {
     await refreshEnrollmentDirectory(id).catch(() => {});
   }
   if (directory.entry(id)?.group?.role === 1) return openGroup(back, id);
-  setText($('devices-feedback'), 'The group was saved. Refresh Devices when its lamps are online.');
+  if (back === 'home') {
+    setText($('home-group-feedback'), 'The group was saved. It will appear on Home when its lamps are online.');
+  } else {
+    setText($('devices-feedback'), 'The group was saved. Refresh Devices when its lamps are online.');
+  }
 }
 
 function groupNameTarget() {
