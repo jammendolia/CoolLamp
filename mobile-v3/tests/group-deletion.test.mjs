@@ -45,7 +45,8 @@ function fixture() {
     assert.equal(options.headers['X-Lamp-Token'], raw.token);
     const fields = Object.fromEntries(new URLSearchParams(options.data));
     hooks.beforeWrite(id, pathname, fields);
-    assert.match([...saved.values()][0], /"dissolve":true/);
+    const intent = JSON.parse([...saved.values()][0]).sources.find(row => row.source === coordinator);
+    assert(intent?.dissolve || intent?.targets.includes(pathname === '/api/group/remove' ? fields.target : id));
     writes.push({ id, pathname, fields });
     if (pathname === '/api/group/remove') {
       assert.equal(id, coordinator);
@@ -98,6 +99,66 @@ test('keeps an offline follower visibly pending across relaunch and the active H
   assert.equal(reviewed.pending, true);
   assert.equal((await relaunched.remove(reviewed, owner)).phase, 'dissolved');
   assert.deepEqual(relaunched.pending(scope), []);
+});
+
+test('a follower removal retries across relaunch and keeps the single-lamp group and Devices records', async () => {
+  const f = fixture();
+  const deletion = f.build();
+  f.active.delete(follower);
+  const pending = await deletion.removeMember(await deletion.review(target, owner), follower, owner);
+  assert.equal(pending.phase, 'removal-pending');
+  assert.deepEqual(f.writes, []);
+  assert.deepEqual(deletion.pending(scope), []);
+  const relaunched = f.build();
+  assert.deepEqual(relaunched.pendingMembers(scope, coordinator, incarnation), [follower]);
+  assert.deepEqual(relaunched.pendingMembers(scope, coordinator, '2'.repeat(32)), []);
+  assert.deepEqual(relaunched.pendingMembers('live.phone.other-home', coordinator, incarnation), []);
+  f.active.add(follower);
+  const review = await relaunched.review(target, owner);
+  const result = await relaunched.removeMember(review, follower, owner);
+  assert.equal(result.saved, true);
+  assert.equal(result.coordinatorStopped, false);
+  assert.deepEqual(f.writes.map(({ id }) => id), [follower, coordinator]);
+  assert.equal(f.entries.get(coordinator).raw.sync.role, 1);
+  assert.deepEqual(f.entries.get(coordinator).raw.sync.order.map(row => row.id), [coordinator]);
+  assert.equal(f.entries.get(follower).raw.sync.role, 0);
+  assert.equal(f.entries.size, 2);
+  assert.deepEqual(relaunched.pendingMembers(scope, coordinator, incarnation), []);
+});
+
+test('follower removal rejects the timing lamp and stale or locked reviews before intent or writes', async () => {
+  for (const change of ['timing lamp', 'scope', 'roster', 'incarnation', 'lock']) {
+    const f = fixture();
+    const deletion = f.build();
+    let current = true;
+    const guard = { isCurrent: () => current };
+    const reviewed = await deletion.review(target, guard);
+    const { sync } = f.entries.get(coordinator).raw;
+    if (change === 'scope') current = false;
+    if (change === 'roster') sync.order.reverse();
+    if (change === 'incarnation') sync.incarnation = '2'.repeat(32);
+    if (change === 'lock') sync.membershipLocked = true;
+    await assert.rejects(deletion.removeMember(reviewed, change === 'timing lamp' ? coordinator : follower, guard),
+      /does not run its timing|selection changed|group membership changed|staged update/);
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(deletion.pendingMembers(scope, coordinator, incarnation), []);
+  }
+});
+
+test('recognizes an independent timing lamp only after the pending operation is resolved', async () => {
+  const f = fixture();
+  const deletion = f.build();
+  assert.equal(await deletion.coordinatorIsIndependent(target, owner), false);
+  f.active.delete(follower);
+  assert.equal((await deletion.remove(await deletion.review(target, owner), owner)).phase, 'dissolution-pending');
+  const { sync } = f.entries.get(coordinator).raw;
+  Object.assign(sync, { role: 0, leader: '', incarnation: '', order: [] });
+  assert.equal(await deletion.coordinatorIsIndependent(target, owner), false);
+  f.active.add(follower);
+  assert.equal((await deletion.remove(await deletion.review(target, owner), owner)).phase, 'dissolved');
+  assert.equal(await deletion.coordinatorIsIndependent(target, owner), true);
+  assert.deepEqual(f.writes.map(({ id }) => id), [follower]);
+  await assert.rejects(deletion.coordinatorIsIndependent(target, { isCurrent: () => false }), /selection changed/);
 });
 
 test('explicitly saves a missing roster lamp and asks for a new review before deletion', async () => {

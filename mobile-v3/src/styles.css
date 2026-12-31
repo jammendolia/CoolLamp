@@ -296,8 +296,8 @@ form { display: grid; gap: .75rem; padding-block: .5rem; }
 .removal { padding: .75rem 0; border-top: 1px solid var(--line); }
 .removal p { margin-top: .25rem; }
 #check-removals, #check-offline-removal { width: 100%; margin-block: .5rem; }
-.group-lamp-list li:has(.group-removal-action:not([hidden])) { padding-block-end: .5rem; }
-.group-lamp-list .group-removal-action { display: block; text-align: start; padding-inline: 0; }
+.group-lamp-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; align-items: center; }
+.group-member-trash { inline-size: 2.75rem; color: var(--danger); }
 .group-removal-dialog { inline-size: min(25rem, calc(100% - 2rem)); color: var(--ink); }
 .group-removal-dialog::backdrop { background: rgb(0 0 0 / 55%); }
 .group-removal-dialog p { margin-top: .625rem; overflow-wrap: anywhere; }

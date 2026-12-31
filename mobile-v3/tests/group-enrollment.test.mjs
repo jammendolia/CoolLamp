@@ -130,6 +130,7 @@ function scenario(enrollmentOptions = {}) {
   } };
   const directory = { get rows() { return [...records.values()].map(record => record.row); }, entry: id => records.get(id)?.row };
   return { enrollment: new GroupEnrollment(http, { directory, wait: async () => {}, ...enrollmentOptions }), records, hook, active, requests, coordinate, admit,
+    http, directory,
     writes: () => requests.filter(route => route.path === '/api/sync'), patches: () => requests.filter(route => route.path === '/api/state/patch') };
 }
 
@@ -142,6 +143,96 @@ test('creates one group and verifies each enrolled lamp, preferring a main lamp 
   assert.deepEqual(result.members.map(({ id, status }) => [id, status]), [[first, 'joined'], [last, 'joined']]);
   assert.deepEqual(f.writes().map(({ id, role, protocol }) => [id, role, protocol]), [[main, 1, 2], [first, 2, 2], [last, 2, 2]]);
   assert.ok(!/CL[13]-|privateKey|token/.test(JSON.stringify(result)));
+});
+
+test('refills a dormant group with one selected lamp and leaves the other lamps independent', async () => {
+  const f = scenario();
+  await assert.rejects(f.enrollment.create([first]), /at least two/);
+  await assert.rejects(f.enrollment.create([], { allowSingle: true }), /at least one/);
+  assert.deepEqual(f.requests, []);
+
+  const result = await f.enrollment.create([first], { allowSingle: true });
+  assert.deepEqual([result.leaderId, result.leaderStatus, result.incarnation, result.members], [first, 'ready', incarnation, []]);
+  assert.deepEqual(f.writes().map(({ id, role, protocol }) => [id, role, protocol]), [[first, 1, 3]]);
+  assert.deepEqual(f.records.get(first).raw.sync.order.map(({ id }) => id), [first]);
+  assert.equal(f.records.get(main).raw.sync.role, 0);
+});
+
+test('stages a private proof before creating a group and verifies its exact remaining lamps after relaunch', async () => {
+  const f = scenario();
+  let savedAttempt;
+  const result = await f.enrollment.create([last, main], { allowSingle: true, beforeCreate(attempt) {
+    assert.deepEqual(f.writes(), []);
+    assert.deepEqual(Object.keys(attempt).sort(), ['leaderId', 'proof', 'protocol']);
+    assert.match(attempt.proof, /^[0-9a-f]{64}$/);
+    savedAttempt = attempt;
+  } });
+  assert.equal(result.leaderStatus, 'ready');
+  assert.deepEqual(result.members.map(member => member.id), [last]);
+  assert.deepEqual(f.writes().map(({ id, role }) => [id, role]), [[main, 1], [last, 2]]);
+
+  const reopened = new GroupEnrollment(f.http, { directory: f.directory });
+  assert.deepEqual(await reopened.checkCreation(savedAttempt), { status: 'ready', leaderId: main, incarnation, memberIds: [main, last] });
+  await assert.rejects(reopened.checkCreation({ ...savedAttempt, proof: 'f'.repeat(64) }), /did not match/);
+  await assert.rejects(reopened.checkCreation({ ...savedAttempt, protocol: 2 }), /did not match/);
+  assert.equal(f.writes().length, 2);
+  assert.deepEqual(f.patches(), []);
+});
+
+test('checks the saved creation attempt as empty when saving the plan stops the coordinator write', async () => {
+  const f = scenario();
+  let attempt;
+  await assert.rejects(f.enrollment.create([first], { allowSingle: true, beforeCreate(value) {
+    attempt = value;
+    throw Error('Could not store the plan');
+  } }), /Could not store/);
+  assert.deepEqual(await f.enrollment.checkCreation(attempt), { status: 'empty' });
+  assert.deepEqual(f.writes(), []);
+});
+
+test('an independent lamp can be selected again after rechecking its stored creation attempt', async () => {
+  const f = scenario();
+  let attempt;
+  f.hook.before = route => route.path === '/api/sync' ? { status: 503, data: 'Busy' } : null;
+  const uncertain = await f.enrollment.create([first], { allowSingle: true, beforeCreate(value) { attempt = value; } });
+  assert.equal(uncertain.leaderStatus, 'uncertain');
+  assert.equal(f.enrollment.candidates().find(row => row.id === first).eligible, false);
+  assert.deepEqual(await f.enrollment.checkCreation(attempt), { status: 'empty' });
+  assert.equal(f.enrollment.candidates().find(row => row.id === first).eligible, true);
+  assert.equal(f.writes().length, 1);
+});
+
+test('checks the active Home before selection and each enrollment mutation', async t => {
+  await t.test('selection', async () => {
+    const f = scenario();
+    await assert.rejects(f.enrollment.create([first], { allowSingle: true, isCurrent: () => false }), /selected Home/);
+    assert.deepEqual(f.requests, []);
+  });
+  await t.test('coordinator mutation after storing the plan', async () => {
+    const f = scenario();
+    let current = true;
+    await assert.rejects(f.enrollment.create([first], { allowSingle: true, isCurrent: () => current,
+      beforeCreate() { current = false; } }), /selected Home/);
+    assert.deepEqual(f.writes(), []);
+  });
+  await t.test('effect preparation', async () => {
+    const f = scenario();
+    showSoloEffect(f.records.get(first), 48, 'Solo light');
+    let current = true;
+    await assert.rejects(f.enrollment.create([first], { allowSingle: true, isCurrent: () => current,
+      onProgress(message) { if (message.startsWith('Switching ')) current = false; } }));
+    assert.deepEqual(f.patches(), []);
+    assert.deepEqual(f.writes(), []);
+  });
+  await t.test('membership continuation', async () => {
+    const f = scenario();
+    f.coordinate();
+    let current = true;
+    await assert.rejects(f.enrollment.add(main, [first], { expectedIncarnation: incarnation, expectedMembers: [main],
+      isCurrent: () => current, onProgress(message) { if (message.startsWith('Adding ')) current = false; } }), /selected Home/);
+    assert.deepEqual(f.writes(), []);
+    assert.deepEqual(f.patches(), []);
+  });
 });
 
 test('reports a saved but inactive lamp as waiting and checks it without sending again', async () => {

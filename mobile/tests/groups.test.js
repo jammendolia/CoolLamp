@@ -585,6 +585,17 @@ test('member removal keeps an offline position and saves a durable scoped intent
   assert.equal(f.active(),0);assert(f.leases.every(lease=>lease.released));
 });
 
+test('member removal can keep the timing lamp when its last follower leaves',async()=>{
+  const f=fixture();expanded(f,[ids[0],ids[1]]);
+  const result=await f.groups.removeMember(ids[0],ids[1],{
+    expectedIncarnation:groupIncarnation(ids[0]),expectedMemberIds:[ids[0],ids[1]],keepCoordinator:true
+  });
+  assert.equal(result.coordinatorStopped,false);
+  assert.equal(f.models.get(ids[0]).sync.role,1);
+  assert.deepEqual(f.models.get(ids[0]).sync.order.map(row=>row.id),[ids[0]]);
+  assert.deepEqual(writes(f).map(row=>[row.id,row.op]),[[ids[1],'sync'],[ids[0],'request']]);
+});
+
 test('explicit member retry after restart confirms departure before pruning only that source position',async()=>{
   const storage=removalStorage(),f=fixture({removalPersistence:storage.callbacks});expanded(f,[ids[0],ids[1],ids[3]]);
   f.hooks.set(ids[1],{acquireError:Error('offline')});

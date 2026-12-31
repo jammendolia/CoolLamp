@@ -3,6 +3,8 @@ import { BleClient } from '@capacitor-community/bluetooth-le';
 import { GroupConnection, defaultPassword } from './group-connection.js';
 import { GroupEnrollment } from './group-enrollment.js';
 import { GroupDeletion } from './group-deletion.js';
+import { EmptyGroups } from './empty-groups.js';
+import { SavedGroupChanges } from './saved-group-changes.js';
 import { mountHomeGroups } from './home-groups-view.js';
 import { mountGroupEnrollment } from './group-enrollment-view.js';
 import { DeviceInventory, LampDeviceSetup } from './device-inventory.js';
@@ -66,6 +68,7 @@ let status = '';
 let removalFeedback = '';
 let removalResults = new Map();
 let removalSelection = null;
+let memberRemovalSelection = null;
 const pendingRemovalGroups = new Map();
 let browsingGroupMode = null;
 let groupWheelMode = null;
@@ -162,12 +165,39 @@ const groupDeletion = new GroupDeletion(CapacitorHttp, {
   saveMember: ({ id, name, address, leader, incarnation }, { signal }) =>
     setup.rememberLan({ id, name, address }, { signal, provisional: true, expectedGroup: { leader, incarnation } })
 });
+const emptyGroups = new EmptyGroups(profileStorage ?? globalThis.localStorage);
+const groupEnrollment = new GroupEnrollment(CapacitorHttp, {
+  directory, credential,
+  ...(nativePasskeys && !globalThis.crypto?.subtle ? {
+    async digestInvitation(invite) {
+      const bytes = new TextEncoder().encode(invite);
+      try { return await digestPrivateUpdate(bytes); }
+      finally { bytes.fill(0); }
+    }
+  } : {})
+});
+const savedGroupChanges = new SavedGroupChanges({
+  emptyGroups, deletion: groupDeletion, enrollment: groupEnrollment, directory,
+  refresh: refreshEnrollmentDirectory, onDissolved: applyGroupDeletion
+});
 const homeGroups = mountHomeGroups({
   directory, deletion: groupDeletion, scope: groupManagementScope,
   refresh: refreshEnrollmentDirectory,
   openGroup: (id, options) => openGroup('home', id, options),
   rename: renameGroup,
-  onResult: applyGroupDeletion
+  onResult: applyGroupDeletion,
+  savedGroups: scope => emptyGroups.list(scope),
+  openSavedGroup,
+  renameSavedGroup: (record, name) => {
+    if (!savedGroupCurrent(record)) throw Error('Open the Home that owns this group.');
+    emptyGroups.rename(record.scope, record.id, name);
+  },
+  deleteSavedGroup: record => {
+    if (!savedGroupCurrent(record)) throw Error('Open the Home that owns this group.');
+    const saved = emptyGroups.entry(record.scope, record.id);
+    if (saved.phase !== 'empty' || saved.remaining.length || saved.attempt) throw Error('Finish the group change first.');
+    emptyGroups.remove(record.scope, record.id);
+  }
 });
 const devices = mountDevices({
   inventory, directory, household, setup, updateManager, personalHome, storage: profileStorage,
@@ -183,6 +213,7 @@ const devices = mountDevices({
   },
   onPageChange: page => {
     if (page !== 'group') groupNameEditor.close();
+    if (page !== 'group' && $('group-member-removal-dialog').open) $('group-member-removal-dialog').close();
     if (page !== 'home') homeGroups.close();
     maskPasswords();
     watchGroup();
@@ -215,13 +246,20 @@ if (Capacitor.getPlatform() === 'ios') {
     return readWifiPath();
   }).catch(() => {});
 }
-mountGroupEnrollment({
-  enrollment: new GroupEnrollment(CapacitorHttp, { directory, credential }),
-  allowed: canEnrollGroup,
+const enrollmentView = mountGroupEnrollment({
+  enrollment: groupEnrollment,
+  allowed: () => canEnrollGroup() && !working,
   destination: enrollmentDestination,
   refresh: refreshEnrollmentDirectory,
-  onResult: (result, name) => {
-    if (name && result.leaderStatus === 'ready') directory.setGroupName(result.leaderId, result.incarnation, name);
+  isCurrentEmpty: savedGroupCurrent,
+  beforeCreateEmpty: (record, attempt) => savedGroupChanges.saveAttempt(record, attempt, () => savedGroupCurrent(record)),
+  async onResult(result, name, record) {
+    if (result.leaderStatus === 'ready') {
+      if (record) {
+        const outcome = await savedGroupChanges.resumeSetup(record, { isCurrent: () => savedGroupCurrent(record), retry: false });
+        if (outcome.status === 'pending') setText($('enrollment-status'), outcome.message);
+      } else if (name) directory.setGroupName(result.leaderId, result.incarnation, name);
+    }
     void refreshEnrollmentDirectory().catch(() => {});
   },
   openGroup: openEnrolledGroup,
@@ -244,8 +282,10 @@ const peopleAccess = mountPeopleAccess({ client: household, directory, navigatio
     groupPoll?.controller.abort();
     groupEffectWheel.cancel();
     if ($('group-enrollment-dialog').open) $('group-enrollment-dialog').close();
+    if ($('group-member-removal-dialog').open) $('group-member-removal-dialog').close();
     pendingRemovalGroups.clear();
     removalSelection = null;
+    memberRemovalSelection = null;
     group = null;
     selectedGroup = null;
     address = '';
@@ -329,6 +369,9 @@ const brightness = mountBrightness('group-brightness', level => {
 });
 
 function changeBlock() {
+  if (group?.snapshot && emptyGroups.entry(groupManagementScope(), group.id + '.' + group.snapshot.incarnation)) {
+    return 'Continue the group change from Home.';
+  }
   if (groupActionNeedsCheck && group?.pendingOfflineRemoval) return 'Check status to confirm the last change.';
   if (connected && groupActionNeedsCheck) return 'Confirming the last group change…';
   if (connected && group?.needsCheck) return 'Checking the group’s connection.';
@@ -476,6 +519,125 @@ $('confirm-offline-removal').onclick = () => {
   });
 };
 
+function pendingGroupMembers() {
+  const incarnation = group?.snapshot?.incarnation;
+  return group?.id && incarnation
+    ? groupDeletion.pendingMembers(groupManagementScope(), group.id, incarnation) : [];
+}
+
+function canRemoveGroupMember(member) {
+  const scope = groupManagementScope();
+  const snapshot = group?.snapshot;
+  return Boolean(scope && connected && !working && !groupActionNeedsCheck && !group.needsCheck && !snapshot?.busy &&
+    snapshot?.groupVersion === 3 && snapshot.incarnation &&
+    directory.entry(group.id)?.accessSource === 'personal' &&
+    !emptyGroups.entry(scope, group.id + '.' + snapshot.incarnation) &&
+    (member.id !== group.id || !pendingGroupMembers().length));
+}
+
+function offerGroupMemberRemoval(id) {
+  const snapshot = group?.snapshot;
+  const member = snapshot?.members.find(entry => entry.id === id);
+  const dialog = $('group-member-removal-dialog');
+  if (!member || !canRemoveGroupMember(member) || dialog.open) return;
+  if (!pendingGroupMembers().includes(id) && offlineRemovalEnabled() && eligibleOfflineMember(member)) return offerOfflineRemoval(id);
+  const name = directory.entry(id)?.name || member.name;
+  const onlyLamp = snapshot.members.length === 1;
+  let description = `${name} will stay in Devices and can be controlled individually.`;
+  if (onlyLamp) description += ' The empty group stays on Home so you can add lamps later.';
+  else if (id === group.id) description += ' Group playback will pause while another lamp takes over timing.';
+  if (member.online === false) description += ' Removal may wait for this lamp to reconnect.';
+  memberRemovalSelection = { scope: groupManagementScope(), group, id, name, incarnation: snapshot.incarnation,
+    members: snapshot.members.map(entry => entry.id) };
+  setText($('group-member-removal-title'), `Remove ${name} from the group?`);
+  setText($('group-member-removal-description'), description);
+  dialog.showModal();
+  watchGroup();
+}
+
+$('cancel-group-member-removal').onclick = () => $('group-member-removal-dialog').close();
+$('group-member-removal-dialog').onclose = () => {
+  if ($('group-member-removal-dialog').open) return;
+  memberRemovalSelection = null;
+  watchGroup();
+};
+$('confirm-group-member-removal').onclick = async () => {
+  const selection = memberRemovalSelection;
+  $('group-member-removal-dialog').close();
+  if (!selection || selection.group !== group || selection.scope !== groupManagementScope()) return;
+  const member = group.snapshot?.members.find(entry => entry.id === selection.id);
+  if (!member || !canRemoveGroupMember(member) || group.snapshot.incarnation !== selection.incarnation ||
+      group.snapshot.members.length !== selection.members.length ||
+      group.snapshot.members.some((entry, index) => entry.id !== selection.members[index])) {
+    removalFeedback = 'The group changed. Review its lamps before trying again.';
+    render();
+    return;
+  }
+  const isCurrent = () => selection.scope === groupManagementScope() && !$('group').hidden;
+  const target = { scope: selection.scope, id: selection.group.id, incarnation: selection.incarnation };
+  let savedChange;
+  let outcome;
+  let failure;
+  removalFeedback = '';
+  await run('Removing the lamp from the group…', async () => {
+    const reviewed = await groupDeletion.review(target, { isCurrent });
+    if (selection.id === target.id) {
+      savedChange = await savedGroupChanges.prepareRemoval(reviewed, selection.members.filter(id => id !== target.id), { isCurrent });
+      outcome = await savedGroupChanges.finishRemoval(savedChange, { isCurrent, onProgress: message => setText($('status'), message) });
+      return;
+    }
+    const result = await groupDeletion.removeMember(reviewed, selection.id, { isCurrent });
+    if (!isCurrent()) return;
+    removalFeedback = result.saved ? selection.name + ' was removed from this group.' :
+      'Removal is waiting for ' + selection.name + ' to confirm. You can retry it here.';
+    status = '';
+    await refreshEnrollmentDirectory(selection.id).catch(() => {});
+    if (isCurrent() && group === selection.group) await verifyConnection(selection.group);
+  }, error => {
+    failure = error.message || 'Couldn’t remove the lamp.';
+    removalFeedback = failure;
+  });
+  if (!savedChange || !isCurrent()) return;
+  devices.show('home');
+  setText($('home-group-feedback'), failure || savedGroupMessage(savedChange, outcome));
+};
+
+function savedGroupMessage(record, outcome) {
+  if (outcome?.status === 'ready') return record.name + ' is ready.';
+  if (outcome?.status === 'empty') return record.name + ' is empty. You can add lamps whenever you’re ready.';
+  return outcome?.message || 'Continue the group change from its card when the lamps are ready.';
+}
+
+function savedGroupCurrent(record) {
+  return record?.scope === groupManagementScope() && !$('home').hidden &&
+    Boolean(emptyGroups.entry(record.scope, record.id));
+}
+
+async function openSavedGroup(record) {
+  if (working || !savedGroupCurrent(record)) return;
+  const current = emptyGroups.entry(record.scope, record.id);
+  if (current.phase === 'empty' && !current.attempt && !current.remaining.length) return enrollmentView.openEmpty(current);
+  const isCurrent = () => savedGroupCurrent(current);
+  let outcome;
+  let failure;
+  working = true;
+  try {
+    outcome = await savedGroupChanges.finishRemoval(current, { isCurrent,
+      onProgress: message => { if (isCurrent()) setText($('home-group-feedback'), message); } });
+  } catch (error) {
+    failure = error.message || 'Couldn’t finish the group change.';
+  } finally {
+    working = false;
+    if (current.scope === groupManagementScope() && !$('home').hidden) {
+      await refreshEnrollmentDirectory().catch(() => {});
+      if (current.scope === groupManagementScope() && !$('home').hidden) {
+        renderHomeGroups();
+        setText($('home-group-feedback'), failure || savedGroupMessage(current, outcome));
+      }
+    }
+  }
+}
+
 function renderHomeGroups() {
   $('create-group').hidden = !canEnrollGroup();
   homeGroups.render();
@@ -517,7 +679,8 @@ function applyGroupDeletion(target, result) {
 
 function enrollmentDestination() {
   const snapshot = group?.snapshot;
-  if (!canEnrollGroup() || !connected || working || !snapshot || snapshot.busy || group.needsCheck) return null;
+  if (!canEnrollGroup() || !connected || working || !snapshot || snapshot.busy || group.needsCheck ||
+      emptyGroups.entry(groupManagementScope(), group.id + '.' + snapshot.incarnation)) return null;
   return {
     leaderId: group.id, name: directory.entry(group.id)?.groupName || group.name,
     incarnation: snapshot.incarnation, memberIds: snapshot.members.map(member => member.id)
@@ -573,6 +736,10 @@ function render({ passive = false } = {}) {
   setText($('unavailable-member-note'), snapshot?.offlineRevocationV1 ?
     'You can permanently remove a lamp you no longer have.' :
     'A firmware update is needed to remove lamps that can’t reconnect.');
+  if (connected && snapshot?.groupVersion !== 3 && groupManagementScope()) {
+    $('unavailable-member-note').hidden = false;
+    setText($('unavailable-member-note'), 'Update the lamps to remove members from this group.');
+  }
   const lastConfirmed = !connected || group?.needsCheck ? 'Last confirmed · ' : '';
   setText($('confirmed-state'), look ? `${lastConfirmed}${scene ? 'Across the room' : 'Mirror'} · ${look}` : '');
   setText($('status'), status || (snapshot ? changeBlock() : ''));
@@ -589,13 +756,14 @@ function render({ passive = false } = {}) {
   renderGroupEffects(snapshot, name);
   renderRemovals(snapshot);
   devices.updateGroup(snapshot, { connected: connected && !group?.needsCheck, leaderId: group?.id,
-    offlineRemoval: snapshot?.offlineRevocationV1 ? {
-      eligible: eligibleOfflineMember, enabled: offlineRemovalEnabled(), select: offerOfflineRemoval
+    memberRemoval: snapshot && groupManagementScope() ? {
+      enabled: canRemoveGroupMember, select: offerGroupMemberRemoval, pending: new Set(pendingGroupMembers())
     } : null });
 }
 
 function groupVisible() {
-  return !$('group').hidden && !$('group-enrollment-dialog').open && document.visibilityState !== 'hidden';
+  return !$('group').hidden && !$('group-enrollment-dialog').open && !$('group-member-removal-dialog').open &&
+    document.visibilityState !== 'hidden';
 }
 
 function watchGroup() {
@@ -799,6 +967,11 @@ async function openGroup(back = 'home', id, { focusEffects = false } = {}) {
   if (working || !canEnrollGroup()) return;
   const row = directory.entry(id);
   if (!row || row.group?.role !== 1 || deletionPending(row)) return;
+  if (emptyGroups.entry(groupManagementScope(), id + '.' + row.group.incarnation)) {
+    devices.show('home');
+    setText($('home-group-feedback'), 'Continue the group change on its card.');
+    return;
+  }
   if (group?.id !== id) {
     groupPoll?.controller.abort();
     if (group?.pendingOfflineRemoval) pendingRemovalGroups.set(group.id, group);

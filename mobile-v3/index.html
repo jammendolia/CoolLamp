@@ -540,6 +540,11 @@
         <div class="section-heading"><h2 id="membership-title" tabindex="-1">Group membership</h2><span class="secondary-copy" id="pending-count"></span></div>
         <button id="add-group-lamps" class="secondary-button" type="button" disabled>Add lamps</button>
         <ul id="playing-group-lamps" class="group-lamp-list" aria-label="Lamps in this group"></ul>
+        <template id="group-member-remove-template">
+          <button class="text-button group-trash group-member-trash" type="button" aria-haspopup="dialog">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 10v6m4-6v6"/></svg>
+          </button>
+        </template>
         <p class="secondary-copy" id="unavailable-member-note" hidden>This group keeps a lamp’s place until the lamp reconnects and confirms it left.</p>
         <button id="check-removals" class="secondary-button" type="button">Check pending removals</button>
         <button id="check-offline-removal" class="secondary-button" type="button" hidden>Check removal result</button>
@@ -565,6 +570,14 @@
         </div>
       </dialog>
     </section>
+    <dialog id="group-member-removal-dialog" class="group-removal-dialog device-panel" aria-labelledby="group-member-removal-title" aria-describedby="group-member-removal-description">
+      <h2 id="group-member-removal-title">Remove this lamp?</h2>
+      <p id="group-member-removal-description"></p>
+      <div class="setup-actions">
+        <button type="button" class="secondary-button" id="cancel-group-member-removal" autofocus>Cancel</button>
+        <button type="button" class="secondary-button group-removal-action" id="confirm-group-member-removal">Remove lamp</button>
+      </div>
+    </dialog>
     <dialog id="group-enrollment-dialog" class="group-enrollment-dialog device-panel" aria-labelledby="enrollment-title">
       <h2 id="enrollment-title" tabindex="-1">Create group</h2>
       <p id="enrollment-description" class="secondary-copy"></p>

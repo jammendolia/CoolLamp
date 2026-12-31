@@ -10,7 +10,8 @@ function needsCheck(result) {
     member.status === 'waiting' || member.status === 'uncertain');
 }
 
-export function mountGroupEnrollment({ enrollment, allowed = () => true, destination, refresh, onResult, openGroup, onDialogChange }) {
+export function mountGroupEnrollment({ enrollment, allowed = () => true, destination, refresh, onResult, openGroup, onDialogChange,
+  isCurrentEmpty = () => true, beforeCreateEmpty }) {
   const $ = id => document.getElementById(id);
   const dialog = $('group-enrollment-dialog');
   const choices = $('enrollment-candidates');
@@ -24,8 +25,11 @@ export function mountGroupEnrollment({ enrollment, allowed = () => true, destina
   let busy = false;
 
   const checked = () => [...choices.querySelectorAll('input:checked')].map(input => input.value);
-  const minimum = () => current.destination ? 1 : 2;
-  const action = () => current.destination ? 'Add lamps' : 'Create group';
+  const adding = () => Boolean(current.destination || current.empty);
+  const minimum = () => adding() ? 1 : 2;
+  const action = () => adding() ? 'Add lamps' : 'Create group';
+  const available = attempt => allowed() && (!attempt?.empty || isCurrentEmpty(attempt.empty));
+  const isCurrent = attempt => dialog.open && current === attempt && available(attempt);
   const setStatus = message => { status.textContent = message; };
 
   function showEffectChanges(changes = []) {
@@ -42,12 +46,12 @@ export function mountGroupEnrollment({ enrollment, allowed = () => true, destina
     form.hidden = Boolean(result);
     choices.disabled = busy;
     $('enrollment-name').disabled = busy;
-    submit.disabled = busy || !allowed() || checked().length < minimum();
-    $('enrollment-refresh').disabled = busy;
+    submit.disabled = busy || !available(current) || checked().length < minimum();
+    $('enrollment-refresh').disabled = busy || !available(current);
     $('enrollment-cancel').disabled = busy;
     $('enrollment-summary').hidden = !result;
     $('enrollment-check').hidden = !result || !needsCheck(result);
-    $('enrollment-check').disabled = busy || !allowed();
+    $('enrollment-check').disabled = busy || !available(current);
     $('enrollment-done').disabled = busy;
     $('enrollment-done').textContent = result?.leaderStatus === 'ready' ? 'Open group' : 'Done';
   }
@@ -83,7 +87,7 @@ export function mountGroupEnrollment({ enrollment, allowed = () => true, destina
     choices.hidden = rows.length === 0;
     renderActions();
     if (candidates.filter(row => row.eligible).length < minimum()) {
-      setStatus(reviewed ? 'Connect a separate lamp to Wi-Fi to add it here.' : 'Connect at least two separate lamps to Wi-Fi to create a group.');
+      setStatus(adding() ? 'Connect a separate lamp to Wi-Fi to add it here.' : 'Connect at least two separate lamps to Wi-Fi to create a group.');
     }
   }
 
@@ -112,22 +116,22 @@ export function mountGroupEnrollment({ enrollment, allowed = () => true, destina
     const waiting = needsCheck(result);
     setStatus(result.message || (waiting ? 'Check status to see which lamps have joined.' :
       result.members.every(member => member.status === 'joined') ?
-        (current.destination ? 'Lamps added.' : 'Group created.') : 'Some lamps still need attention.'));
+        (adding() ? 'Lamps added.' : 'Group created.') : 'Some lamps still need attention.'));
     renderActions();
   }
 
-  function start(reviewed = null) {
-    if (dialog.open || busy || !allowed()) return;
-    const key = reviewed?.leaderId ?? 'create';
+  function start(reviewed = null, empty = null) {
+    if (dialog.open || busy || !available({ empty })) return;
+    const key = empty ? `empty:${empty.scope}:${empty.id}` : reviewed ? `group:${reviewed.leaderId}` : 'create';
     const saved = pending.get(key);
     current = {
-      destination: reviewed, key, name: saved?.name ?? '', result: saved?.result ?? null,
+      destination: reviewed, empty, key, name: saved?.name ?? empty?.name ?? '', result: saved?.result ?? null,
       effectChanges: new Map(saved?.effectChanges)
     };
     $('enrollment-title').textContent = action();
-    $('enrollment-description').textContent = reviewed ?
-      `Choose separate lamps to add to ${reviewed.name}.` : 'Choose at least two lamps already in Devices.';
-    $('enrollment-name-field').hidden = Boolean(reviewed);
+    $('enrollment-description').textContent = adding() ?
+      `Choose one or more separate lamps to add to ${(reviewed ?? empty).name}.` : 'Choose at least two lamps already in Devices.';
+    $('enrollment-name-field').hidden = adding();
     $('enrollment-name').value = current.name;
     submit.textContent = action();
     setStatus('');
@@ -140,18 +144,20 @@ export function mountGroupEnrollment({ enrollment, allowed = () => true, destina
   }
 
   async function perform(work) {
-    if (!allowed()) return;
+    const attempt = current;
+    if (!isCurrent(attempt)) return;
     busy = true;
     renderActions();
     setStatus('Checking the lamps…');
     try {
-      const result = await work();
+      const result = await work(() => isCurrent(attempt));
+      if (!isCurrent(attempt)) return;
       current.result = result;
       showEffectChanges(result.effectChanges);
       if (needsCheck(result)) pending.set(current.key, { result, name: current.name, effectChanges: current.effectChanges });
       else pending.delete(current.key);
       renderResult(result);
-      onResult?.(result, current.name);
+      await onResult?.(result, current.name, current.empty);
     } catch (error) {
       showEffectChanges(error?.effectChanges);
       setStatus(error?.groupPublic === true ? error.message : 'Couldn’t check the selected lamps. Refresh them and try again.');
@@ -171,20 +177,22 @@ export function mountGroupEnrollment({ enrollment, allowed = () => true, destina
   dialog.oncancel = event => { if (busy) event.preventDefault(); };
   dialog.onclose = () => onDialogChange?.();
   $('enrollment-done').onclick = () => {
-    if (busy) return;
+    if (busy || !allowed()) return;
     const result = current.result;
     const back = current.destination ? 'group' : 'home';
     dialog.close();
     if (result?.leaderStatus === 'ready') void openGroup(result.leaderId, back);
   };
   $('enrollment-refresh').onclick = async () => {
-    if (busy || !current) return;
+    const attempt = current;
+    if (busy || !attempt || !isCurrent(attempt)) return;
     const selected = checked();
     busy = true;
     renderActions();
     setStatus('Checking connections…');
     try {
       await refresh();
+      if (!isCurrent(attempt)) return;
       setStatus('');
       renderChoices(selected);
     } catch {
@@ -196,22 +204,27 @@ export function mountGroupEnrollment({ enrollment, allowed = () => true, destina
   };
   form.onsubmit = event => {
     event.preventDefault();
-    if (!allowed() || busy || !current || current.result) return;
+    if (busy || !current || current.result || !isCurrent(current)) return;
     const ids = checked();
     if (ids.length < minimum()) return;
     const reviewed = current.destination;
-    current.name = reviewed ? '' : $('enrollment-name').value.trim();
+    const empty = current.empty;
+    current.name = empty?.name ?? (reviewed ? '' : $('enrollment-name').value.trim());
     if (new TextEncoder().encode(current.name).length > 64 || /[\u0000-\u001f\u007f]/.test(current.name)) {
       setStatus('Choose a shorter group name using ordinary text.');
       return;
     }
-    return perform(() => reviewed ? enrollment.add(reviewed.leaderId, ids, {
-      expectedIncarnation: reviewed.incarnation, expectedMembers: reviewed.memberIds, onProgress: setStatus
-    }) : enrollment.create(ids, { onProgress: setStatus }));
+    return perform(isCurrent => reviewed ? enrollment.add(reviewed.leaderId, ids, {
+      expectedIncarnation: reviewed.incarnation, expectedMembers: reviewed.memberIds, isCurrent, onProgress: setStatus
+    }) : enrollment.create(ids, {
+      allowSingle: Boolean(empty), isCurrent, onProgress: setStatus,
+      beforeCreate: empty && beforeCreateEmpty ? attempt => beforeCreateEmpty(empty, { ids, ...attempt }) : undefined
+    }));
   };
   $('enrollment-check').onclick = () => {
-    if (allowed() && !busy && current?.result && needsCheck(current.result)) {
-      return perform(() => enrollment.check(current.result, { onProgress: setStatus }));
+    if (!busy && current?.result && needsCheck(current.result)) {
+      return perform(isCurrent => enrollment.check(current.result, { isCurrent, onProgress: setStatus }));
     }
   };
+  return { openEmpty(record) { if (record) start(null, record); } };
 }

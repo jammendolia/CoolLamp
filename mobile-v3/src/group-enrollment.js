@@ -112,10 +112,10 @@ export class GroupEnrollment {
     });
   }
 
-  #selection(ids, leaderId = null) {
-    if (!Array.isArray(ids) || ids.length < (leaderId ? 1 : 2) || ids.length > (leaderId ? 31 : 32) ||
+  #selection(ids, leaderId = null, allowSingle = false) {
+    if (!Array.isArray(ids) || ids.length < (leaderId || allowSingle ? 1 : 2) || ids.length > (leaderId ? 31 : 32) ||
         new Set(ids).size !== ids.length || ids.some(id => !idValid(id) || id === leaderId)) {
-      throw membershipError(leaderId ? 'Choose at least one lamp to add.' : 'Choose at least two independent lamps.');
+      throw membershipError(leaderId || allowSingle ? 'Choose at least one lamp to add.' : 'Choose at least two independent lamps.');
     }
     const available = new Map(this.candidates({ leaderId }).map(row => [row.id, row]));
     const selected = ids.map(id => available.get(id));
@@ -123,17 +123,23 @@ export class GroupEnrollment {
     return selected;
   }
 
-  async #perform(work) {
+  async #perform(work, isCurrent = () => true) {
+    const checkCurrent = () => {
+      if (!isCurrent()) throw membershipError('The selected Home or group changed. Open it again to continue.');
+    };
+    checkCurrent();
     if (this.#working) throw membershipError('Wait for the current group change.');
     this.#working = true;
     const leases = [];
     const effectChanges = [];
     try {
-      return await work(async id => {
-        const lease = await this.#open(id);
+      const result = await work(async id => {
+        const lease = await this.#open(id, checkCurrent);
         leases.push(lease);
         return lease;
       }, effectChanges);
+      checkCurrent();
+      return result;
     } catch (error) {
       if (effectChanges.length) {
         throw Object.assign(membershipError(reason(error, 'Could not finish the group change after preparing the lamps.')), { effectChanges });
@@ -145,17 +151,19 @@ export class GroupEnrollment {
     }
   }
 
-  async #open(id) {
+  async #open(id, checkCurrent) {
+    checkCurrent();
     const saved = this.directory.entry(id);
     if (!personalLamp(saved) || !saved.wifiAddress) throw membershipError('Connect this saved lamp to Wi-Fi first.');
     const address = lampAddress(saved.wifiAddress);
     const record = await this.credential?.({ id }).catch(() => null);
+    checkCurrent();
     const password = typeof record?.value === 'string' && record.value ? record.value : saved.factoryWifiAccess === true ? defaultPassword : '';
     if (!password) throw membershipError('Connect to this lamp with its access password first.');
     const lamp = new WifiTransport(this.http);
-    const lease = { lamp, address, entry: { id, name: saved.name }, token: null, epoch: null };
+    const lease = { lamp, address, entry: { id, name: saved.name }, token: null, epoch: null, checkCurrent };
     try {
-      const raw = await lamp.connect(address, password, id, { currentStateRead: true, timeoutMs: 10000 });
+      const raw = await lamp.connect(address, password, id, { currentStateRead: true, timeoutMs: 10000, guard: checkCurrent });
       clearTimeout(lamp.timer);
       checkSync(raw, id);
       lease.token = raw.token;
@@ -168,7 +176,8 @@ export class GroupEnrollment {
     }
   }
 
-  #guard({ lamp, address, entry, epoch, token }) {
+  #guard({ lamp, address, entry, epoch, token, checkCurrent }) {
+    checkCurrent();
     const saved = this.directory.entry(entry.id);
     if (!personalLamp(saved) || !saved.wifiAddress || lampAddress(saved.wifiAddress) !== address ||
         lamp.identity !== entry.id || lamp.raw?.deviceId !== entry.id || lamp.base !== address ||
@@ -179,7 +188,7 @@ export class GroupEnrollment {
 
   async #fresh(lease) {
     this.#guard(lease);
-    const raw = await lease.lamp.refresh(lease.entry.id);
+    const raw = await lease.lamp.refresh(lease.entry.id, true, lease.checkCurrent);
     this.#guard(lease);
     checkSync(raw, lease.entry.id);
     return raw;
@@ -198,7 +207,7 @@ export class GroupEnrollment {
     let raw, revision;
     try {
       raw = await this.#fresh(lease);
-      revision = revisionSnapshot(await lease.lamp.request('/api/revision'), id);
+      revision = revisionSnapshot(await lease.lamp.request('/api/revision', undefined, undefined, null, lease.checkCurrent), id);
       this.#guard(lease);
     } catch {
       throw membershipError(`${name} hasn’t confirmed the switch to ${attempt.effect.name}. Check the lamp and try again.`);
@@ -233,7 +242,7 @@ export class GroupEnrollment {
       if (!effect) throw membershipError(`${name} did not report an available shared effect. Choose one on the lamp and try again.`);
       const preparation = { lease, effect, beforeWrite: null };
       const experience = new LampExperienceSession({ request: (path, data) => lease.lamp.request(path, data, undefined,
-        path === '/api/state/patch' ? preparation.beforeWrite : null) }, id);
+        path === '/api/state/patch' ? preparation.beforeWrite : null, lease.checkCurrent) }, id);
       try {
         const descriptor = await experience.negotiate();
         if (!descriptor.capabilities.control.includes('partial-state-v1') || !descriptor.capabilities.control.includes('command-receipts-v1')) {
@@ -307,7 +316,7 @@ export class GroupEnrollment {
         ungrouped(before);
         this.#sharedReady(lease, before);
         dispatched = true;
-      });
+      }, lease.checkCurrent);
     } catch (error) {
       if (!dispatched) throw error;
       refused = error.confirmed === true && [400, 401, 403, 409].includes(error.status);
@@ -329,7 +338,9 @@ export class GroupEnrollment {
   }
 
   async #invite(coordinator, before) {
-    const code = await coordinator.lamp.syncInvite();
+    this.#guard(coordinator);
+    // This authenticated endpoint uses POST to return the existing invite.
+    const code = await coordinator.lamp.request('/api/sync/invite', {}, undefined, null, coordinator.checkCurrent);
     this.#guard(coordinator);
     const fields = parseGroupCode(code);
     if (fields.leader !== coordinator.entry.id || (fields.protocol ?? 2) !== before.sync.version) {
@@ -353,9 +364,9 @@ export class GroupEnrollment {
     return { leaderId: coordinator.id, leaderName: coordinator.name, incarnation, leaderStatus, members, message, effectChanges };
   }
 
-  async create(ids, { onProgress = () => {} } = {}) {
+  async create(ids, { allowSingle = false, isCurrent, onProgress = () => {}, beforeCreate } = {}) {
     return this.#perform(async (open, effectChanges) => {
-      const selected = this.#selection(ids);
+      const selected = this.#selection(ids, null, allowSingle);
       const leases = new Map();
       const choices = [];
       for (const entry of selected) {
@@ -366,14 +377,27 @@ export class GroupEnrollment {
         choices.push({ id: entry.id, verified: true, available: true, role: 0, sync: raw.sync, audio: raw.audio });
         leases.set(entry.id, lease);
       }
-      const plan = groupCreationPlan(choices);
+      const plan = choices.length === 1 ? this.#planSingle(choices[0]) : groupCreationPlan(choices);
+      if (allowSingle && plan.protocol !== 3) throw membershipError('Update the selected lamps to add them to this saved group.');
       await this.#prepareEffects(leases.values(), onProgress, effectChanges);
       const coordinator = leases.get(plan.leader.id);
       const code = createGroupCode(coordinator.entry.id, undefined, plan.protocol);
-      const before = await this.#fresh(coordinator);
+      let before = await this.#fresh(coordinator);
       ungrouped(before);
       this.#sharedReady(coordinator, before);
       if (!supportsGroupProtocol(before.sync, plan.protocol)) throw membershipError('Group support on the lamp changed. Select again.');
+      let proof = null;
+      if (beforeCreate) {
+        proof = await this.digestInvitation(code);
+        if (typeof proof !== 'string' || !/^[0-9a-f]{64}$/.test(proof)) throw membershipError('Could not save the group setup. Try again.');
+        this.#guard(coordinator);
+        await beforeCreate({ leaderId: coordinator.entry.id, protocol: plan.protocol, proof });
+        const verified = await this.#fresh(coordinator);
+        if (verified.sync.session !== before.sync.session || !supportsGroupProtocol(verified.sync, plan.protocol)) {
+          throw membershipError('Group settings changed. Refresh and try again.');
+        }
+        before = verified;
+      }
       onProgress(`Creating a group on ${coordinator.entry.name}…`);
       const { raw, refused } = await this.#setRole(coordinator, before, 1, code);
       if (refused && raw?.sync.role === 0) throw membershipError('The lamp declined the group change. Check its settings and try again.');
@@ -381,11 +405,12 @@ export class GroupEnrollment {
       if (!confirmed) {
         // Normal confirmation compares the in-memory invite directly. Hash it
         // only for late reconciliation, which can remain uncertain without WebCrypto.
-        let proof = null;
-        try {
-          const digest = await this.digestInvitation(code);
-          if (/^[0-9a-f]{64}$/.test(digest)) proof = digest;
-        } catch { /* An unavailable digest must not leave a reusable invitation. */ }
+        if (!proof) {
+          try {
+            const digest = await this.digestInvitation(code);
+            if (/^[0-9a-f]{64}$/.test(digest)) proof = digest;
+          } catch { /* An unavailable digest must not leave a reusable invitation. */ }
+        }
         this.#pending.set(coordinator.entry.id, { leaderId: coordinator.entry.id, incarnation: null, beforeSession: before.sync.session,
           protocol: plan.protocol, proof, expiresAt: this.now() + createProofLifetimeMs });
         return this.#result(coordinator.entry, null, 'uncertain', plan.followers.map(row => report(leases.get(row.id).entry, 'failed', 'Joining has not started.')),
@@ -400,10 +425,41 @@ export class GroupEnrollment {
       const members = await this.#joinAll(coordinator, plan.followers.map(row => leases.get(row.id).entry), { incarnation, protocol: plan.protocol, order, onProgress,
         open: id => leases.get(id) });
       return this.#result(coordinator.entry, incarnation, 'ready', members, '', effectChanges);
-    });
+    }, isCurrent);
   }
 
-  async add(leaderId, ids, { expectedIncarnation, expectedMembers, onProgress = () => {} } = {}) {
+  #planSingle(row) {
+    const protocol = [3, 2].find(version => supportsGroupProtocol(row.sync, version));
+    if (!protocol) throw membershipError('Update the selected lamp to compatible group firmware first.');
+    const active = groupMemberLimit(row.sync);
+    const maximum = row.sync.maxSupportedMembers;
+    if (protocol === 3 && (!active || maximum !== undefined && (!Number.isInteger(maximum) || maximum < active || maximum > 32))) {
+      throw membershipError('The selected lamp did not report a valid group capacity. Refresh its connection.');
+    }
+    return { leader: row, followers: [], protocol };
+  }
+
+  async checkCreation(attempt, { isCurrent } = {}) {
+    return this.#perform(async open => {
+      const { leaderId, protocol, proof } = attempt ?? {};
+      if (!idValid(leaderId) || ![2, 3].includes(protocol) || typeof proof !== 'string' || !/^[0-9a-f]{64}$/.test(proof)) {
+        throw membershipError('Could not verify the saved group setup.');
+      }
+      const coordinator = await open(leaderId);
+      const raw = await this.#fresh(coordinator);
+      const empty = raw.sync.role === 0;
+      if (!empty && !await this.#provesCreation(coordinator, raw, protocol, async invite => await this.digestInvitation(invite) === proof)) {
+        throw membershipError('This lamp’s current group did not match the saved setup.');
+      }
+      const pending = this.#pending.get(leaderId);
+      if (pending?.incarnation === null && pending.protocol === protocol && pending.proof === proof) this.#pending.delete(leaderId);
+      if (empty) return { status: 'empty' };
+      const sync = coordinator.lamp.raw.sync;
+      return { status: 'ready', leaderId, incarnation: sync.incarnation, memberIds: orderIds(sync) };
+    }, isCurrent);
+  }
+
+  async add(leaderId, ids, { expectedIncarnation, expectedMembers, isCurrent, onProgress = () => {} } = {}) {
     return this.#perform(async (open, effectChanges) => {
       if (!idValid(leaderId) || !groupIdValid(expectedIncarnation) || (expectedMembers != null &&
           (!Array.isArray(expectedMembers) || !expectedMembers.includes(leaderId) || expectedMembers.some(id => !idValid(id)) || new Set(expectedMembers).size !== expectedMembers.length))) {
@@ -450,7 +506,7 @@ export class GroupEnrollment {
       const members = await this.#joinAll(coordinator, selected, { incarnation: expectedIncarnation, protocol, order, onProgress,
         open: id => leases.get(id) });
       return this.#result(coordinator.entry, expectedIncarnation, 'ready', members, '', effectChanges);
-    });
+    }, isCurrent);
   }
 
   async #joinAll(coordinator, selected, { incarnation, protocol, order, open, onProgress }) {
@@ -555,7 +611,7 @@ export class GroupEnrollment {
       'The lamp already belongs to a group. Open its current group in Devices to review it.', result.effectChanges);
   }
 
-  async check(result, { onProgress = () => {} } = {}) {
+  async check(result, { isCurrent, onProgress = () => {} } = {}) {
     return this.#perform(async open => {
       if (!idValid(result?.leaderId) || !Array.isArray(result.members)) throw membershipError('Open the group to check its members.');
       const coordinator = await open(result.leaderId);
@@ -577,6 +633,6 @@ export class GroupEnrollment {
         }
       }
       return this.#result(coordinator.entry, result.incarnation, 'ready', members, '', result.effectChanges);
-    });
+    }, isCurrent);
   }
 }

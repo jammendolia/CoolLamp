@@ -92,6 +92,15 @@ export class GroupDeletion {
     }
   }
 
+  pendingMembers(scope, coordinator, incarnation) {
+    if (!lampId.test(coordinator || '') || !groupId.test(incarnation || '')) return [];
+    try {
+      const retained = this.#load(scope).sources.find(row =>
+        !row.dissolve && row.source === coordinator && row.incarnation === incarnation);
+      return retained?.targets ?? [];
+    } catch { return []; }
+  }
+
   async #acquire(id, isCurrent) {
     currentHome(isCurrent);
     const row = this.directory.entry(id);
@@ -124,6 +133,18 @@ export class GroupDeletion {
       await lamp.disconnect();
       throw error;
     }
+  }
+
+  async coordinatorIsIndependent({ id, scope, incarnation }, { isCurrent } = {}) {
+    currentHome(isCurrent);
+    if (!lampId.test(id || '') || !groupId.test(incarnation || '')) throw Error('Review this group before checking its timing lamp.');
+    const hasRetainedChange = () => this.#load(scope).sources.some(row => row.source === id && row.incarnation === incarnation);
+    if (this.#busy || hasRetainedChange()) return false;
+    const lease = await this.#acquire(id, isCurrent);
+    try {
+      currentHome(isCurrent);
+      return lease.lamp.raw.sync?.role === 0 && !this.#busy && !hasRetainedChange();
+    } finally { await lease.release(); }
   }
 
   async review({ id, scope, incarnation }, { isCurrent } = {}) {
@@ -213,13 +234,13 @@ export class GroupDeletion {
     } finally { this.#busy = false; }
   }
 
-  async remove(reviewed, { isCurrent } = {}) {
+  async #mutateReviewed(reviewed, isCurrent, operation) {
     currentHome(isCurrent);
     const reviewedState = this.#reviewed.get(reviewed);
     if (!reviewedState || this.#busy) throw Error('Review this group again before deleting it.');
     this.#reviewed.delete(reviewed);
     const { id, scope, incarnation } = reviewed;
-    const { roster, retained, stopped } = reviewedState;
+    const { retained } = reviewedState;
     this.#busy = true;
     try {
       const ids = reviewed.members.map(member => member.id);
@@ -231,7 +252,10 @@ export class GroupDeletion {
         },
         acquire: lamp => this.#acquire(lamp, isCurrent),
         loadRemovalIntents: () => this.#load(scope),
-        saveRemovalIntents: value => this.storage.setItem(keyFor(scope), JSON.stringify(value))
+        saveRemovalIntents: value => {
+          currentHome(isCurrent);
+          return this.storage.setItem(keyFor(scope), JSON.stringify(value));
+        }
       });
       await groups.removalReady;
       if (groups.removalStorageError) throw Error('Couldn’t read saved group deletions. No group changes were made.');
@@ -240,9 +264,27 @@ export class GroupDeletion {
           (groups.removalIncarnations.has(id) && groups.removalIncarnations.get(id) !== incarnation)) {
         throw Error('The saved deletion changed. Review this group again.');
       }
-      const reconfirm = reviewed.pending && !stopped && roster.some(member => member !== id && !retained.includes(member));
-      return await groups.dissolve(id, { expectedIncarnation: incarnation, expectedMemberIds: roster,
-        isCurrent, requireExpanded: true, reconfirm });
+      return await operation(groups, reviewedState);
     } finally { this.#busy = false; }
+  }
+
+  async remove(reviewed, { isCurrent } = {}) {
+    return this.#mutateReviewed(reviewed, isCurrent, (groups, { roster, retained, stopped }) => {
+      const { id, incarnation } = reviewed;
+      const reconfirm = reviewed.pending && !stopped && roster.some(member => member !== id && !retained.includes(member));
+      return groups.dissolve(id, { expectedIncarnation: incarnation, expectedMemberIds: roster,
+        isCurrent, requireExpanded: true, reconfirm });
+    });
+  }
+
+  async removeMember(reviewed, id, { isCurrent } = {}) {
+    return this.#mutateReviewed(reviewed, isCurrent, (groups, { roster, retained, stopped }) => {
+      if (stopped || reviewed.pending) throw Error('Finish the saved group deletion before removing a lamp.');
+      if (!lampId.test(id || '') || id === reviewed.id || !roster.includes(id) && !retained.includes(id)) {
+        throw Error('Choose a lamp that belongs to this group and does not run its timing.');
+      }
+      return groups.removeMember(reviewed.id, id, { expectedIncarnation: reviewed.incarnation,
+        expectedMemberIds: roster, isCurrent, keepCoordinator: true });
+    });
   }
 }

@@ -369,7 +369,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     renderHomeLampShortcuts(shortcuts);
   }
 
-  function updateGroup(snapshot, { connected = true, leaderId, offlineRemoval } = {}) {
+  function updateGroup(snapshot, { connected = true, leaderId, memberRemoval } = {}) {
     const list = $('playing-group-lamps');
     const existing = new Map([...list.children].map(row => [row.dataset.deviceId, row]));
     for (const [index, member] of (snapshot?.members ?? []).entries()) {
@@ -377,32 +377,37 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
       const name = device?.name ?? member.name;
       const isSeparate = member.id === leaderId ? snapshot.coordinatorPaused === true :
         device?.group?.leader === leaderId && device.group.paused === true;
-      const status = !connected ? 'Last confirmed member' : isSeparate ? 'Playing separately' :
+      const status = memberRemoval?.pending.has(member.id) ? 'Removal pending' :
+        !connected ? 'Last confirmed member' : isSeparate ? 'Playing separately' :
         member.online ? 'Playing in this group' : 'Unavailable for group playback';
       let item = existing.get(member.id);
       if (!item) {
         item = document.createElement('li');
         item.dataset.deviceId = member.id;
+        const copy = document.createElement('div');
         const button = document.createElement('button');
-        const remove = document.createElement('button');
+        const remove = $('group-member-remove-template').content.firstElementChild.cloneNode(true);
         button.type = 'button';
         button.className = 'text-button';
         button.onclick = () => openDetail(member.id, 'group', leaderId);
         const description = document.createElement('span');
         description.className = 'secondary-copy';
-        remove.type = 'button';
-        remove.className = 'text-button group-removal-action';
-        remove.textContent = 'Permanently remove lamp';
-        item.append(button, description, remove);
+        copy.append(button, description);
+        item.append(copy, remove);
       }
-      const [button, description, remove] = item.children;
+      const [copy, remove] = item.children;
+      const [button, description] = copy.children;
       if (button.textContent !== name) button.textContent = name;
       button.disabled = !device;
       if (description.textContent !== ' · ' + status) description.textContent = ' · ' + status;
-      remove.hidden = !offlineRemoval?.eligible(member);
-      remove.disabled = !offlineRemoval?.enabled;
-      remove.setAttribute('aria-label', `Permanently remove ${name} from this group`);
-      remove.onclick = () => offlineRemoval?.select(member.id);
+      remove.hidden = !memberRemoval;
+      remove.disabled = !memberRemoval?.enabled(member);
+      const label = memberRemoval?.pending.has(member.id) ? `Retry removing ${name} from this group` : `Remove ${name} from this group`;
+      if (remove.getAttribute('aria-label') !== label) {
+        remove.setAttribute('aria-label', label);
+        remove.title = label;
+      }
+      remove.onclick = () => memberRemoval?.select(member.id);
       if (list.children[index] !== item) list.insertBefore(item, list.children[index] ?? null);
       existing.delete(member.id);
     }

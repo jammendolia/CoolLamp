@@ -359,20 +359,23 @@ export class Groups {
   clearPending(source,target){return this.updateRemovalIntents(pending=>pending.get(source)?.delete(target));}
   beginDissolve(source,targets,current,reconfirm=false){return this.updateRemovalIntents((pending,dissolving,incarnations)=>{if((pending.has(source)||dissolving.has(source))&&!reconfirm&&incarnations.get(source)!==current)throw problem('Review and approve the current group before removing it.',{needsReconfirmation:true,stale:true});if(!current)throw problem('This lamp needs a stable group identity before confirmed removal.',{needsReconfirmation:true,incompatible:true});const ids=pending.get(source)||new Set();for(const target of targets)ids.add(target);pending.set(source,ids);dissolving.add(source);incarnations.set(source,current);});}
   clearSource(source){return this.updateRemovalIntents((pending,dissolving,incarnations)=>{pending.delete(source);dissolving.delete(source);incarnations.delete(source);});}
-  async departMember(source,target,{requireReady=false,reviewGuard=null}={}){
+  async departMember(source,target,{requireReady=false,reviewGuard=null,beforeDeparture=null}={}){
     if(this.busy.has(target))throw problem('Wait for this lamp’s current group action.');
     this.busy.add(target);this.emit();
     try{await this.leased(target,false,async context=>{
       const current=await this.fresh(context);
       if(requireReady){this.expect(current,current.sync.role);if(current.sync.membershipLocked)throw problem('Finish this lamp’s staged update before removing it.');}
-      if(current.sync.role===2&&current.sync.leader===source){this.intentFence(source,incarnation(current.sync.incarnation));await this.mutation(context,membership(current),lamp=>{
+      if(current.sync.role===2&&current.sync.leader===source){
+        if(beforeDeparture)await beforeDeparture();
+        this.intentFence(source,incarnation(current.sync.incarnation));await this.mutation(context,membership(current),lamp=>{
         if(requireReady){this.expect(lamp.raw,2,source);if(lamp.raw.sync.membershipLocked)throw problem('Finish this lamp’s staged update before removing it.');}
         return lamp.configureSync(0,'',incarnation(current.sync.incarnation));
       },next=>next.sync.role===0,'dissolve-follower-unconfirmed');}
     },null,reviewGuard);}finally{this.busy.delete(target);this.emit();}
   }
-  async prune(context,target){
+  async prune(context,target,reviewCoordinator=null){
     const raw=await this.fresh(context);this.expect(raw,1,context.id);
+    reviewCoordinator?.(raw);
     this.intentFence(context.id,incarnation(raw.sync.incarnation));
     if(!raw.sync.dissolutionV1||!/^[0-9a-f]{16}$/.test(raw.sync.session))return {supported:false};
     if(raw.sync.order.some(row=>row.id===target)){
@@ -389,9 +392,10 @@ export class Groups {
     catch(error){try{await this.pending(source,target);}catch{/* The previously saved departure intent remains pending. */}return {phase:'pending',pending:true,uncertain:uncertain(error),storageFailed:error?.storageFailed===true,needsReconfirmation:error?.needsReconfirmation===true};}
     finally{this.busy.delete(source);this.emit();}
   }
-  async finishMemberRemoval(context,target,departedIncarnation,{requireReady=false}={}){
+  async finishMemberRemoval(context,target,departedIncarnation,{requireReady=false,keepCoordinator=false,reviewCoordinator=null}={}){
       const source=context.id;
       const raw=await this.fresh(context);
+      reviewCoordinator?.(raw);
       if(raw.sync.role===0){await this.clearPending(source,target);if(!this.pendingRemovals.get(source)?.size)await this.clearSource(source);return {phase:'dissolved',pending:false};}
       this.expect(raw,1,source);
       if(requireReady&&raw.sync.membershipLocked)throw problem('Finish this group’s staged update before removing a member.');
@@ -399,7 +403,7 @@ export class Groups {
       if(requireReady&&(!raw.sync.dissolutionV1||!/^[0-9a-f]{16}$/.test(raw.sync.session)||raw.sync.session==='0000000000000000'))throw problem('The coordinator no longer supports confirmed member removal. Refresh its group before continuing.',{incompatible:true,stale:true});
       if(!raw.sync.dissolutionV1){await this.clearPending(source,target);return {phase:'legacy',pending:false};}
       if(!departedIncarnation||incarnation(raw.sync.incarnation)!==departedIncarnation)throw problem('The source lamp now coordinates another group. Review its current membership before cleanup.',{needsReconfirmation:true,stale:true});
-      const prune=await this.prune(context,target);if(!prune.supported)throw problem('Coordinator removal contract is unavailable.');
+      const prune=await this.prune(context,target,reviewCoordinator);if(!prune.supported)throw problem('Coordinator removal contract is unavailable.');
       const remaining=await this.fresh(context);
       if(requireReady){
         this.expect(remaining,1,source);this.intentFence(source,incarnation(remaining.sync.incarnation));
@@ -409,7 +413,7 @@ export class Groups {
       const otherPending=requireReady&&[...(this.pendingRemovals.get(source)||[])].some(id=>id!==target);
       // Only v3 fences coordinator demotion against a newly admitted member
       // at command execution. Older confirmed-prune coordinators stay active.
-      if(remaining.sync.order.length===1&&!otherPending&&(!requireReady||remaining.sync.version===3)){this.intentFence(source,incarnation(remaining.sync.incarnation));await this.beginDissolve(source,[],incarnation(remaining.sync.incarnation));await this.mutation(context,membership(remaining),lamp=>{
+      if(!keepCoordinator&&remaining.sync.order.length===1&&!otherPending&&(!requireReady||remaining.sync.version===3)){this.intentFence(source,incarnation(remaining.sync.incarnation));await this.beginDissolve(source,[],incarnation(remaining.sync.incarnation));await this.mutation(context,membership(remaining),lamp=>{
         if(requireReady){
           this.expect(lamp.raw,1,source);this.intentFence(source,incarnation(lamp.raw.sync.incarnation));
           if(lamp.raw.sync.membershipLocked)throw problem('Finish this group’s staged update before completing removal.');
@@ -420,11 +424,24 @@ export class Groups {
       await this.clearPending(source,target);
       return {phase:'member-removed',pending:false};
   }
-  removeMember(source,target,{expectedIncarnation}={}){
+  removeMember(source,target,{expectedIncarnation,expectedMemberIds,isCurrent,keepCoordinator=false}={}){
     if(!identity.test(source)||!identity.test(target)||source===target)return Promise.reject(problem('Choose another lamp in this group.'));
     if(!incarnation(expectedIncarnation))return Promise.reject(problem('Refresh this group’s members before removing a lamp.',{needsReconfirmation:true,stale:true}));
+    const reviewGuard=()=>{
+      if(typeof isCurrent==='function'&&!isCurrent())throw problem('This Home or group selection changed. Review it before continuing.',{stale:true,cancelled:true});
+    };
+    const reviewCoordinator=expectedMemberIds===undefined?null:raw=>{
+      this.expect(raw,1,source);
+      if(raw.sync.membershipLocked)throw problem('Finish this group’s staged update before removing a member.');
+      const roster=Array.isArray(raw.sync.order)?raw.sync.order.map(row=>row?.id):[];
+      if(raw.sync.version!==3||incarnation(raw.sync.incarnation)!==expectedIncarnation||!Array.isArray(expectedMemberIds)||
+          roster.length!==expectedMemberIds.length||roster.some((id,index)=>id!==expectedMemberIds[index])){
+        throw problem('The reviewed group membership changed. Refresh its lamps before removing a member.',{needsReconfirmation:true,stale:true});
+      }
+    };
     return this.action([source],()=>this.leased(source,false,async coordinator=>{
       const raw=await this.fresh(coordinator);this.expect(raw,1,source);
+      reviewCoordinator?.(raw);
       const current=incarnation(raw.sync.incarnation);
       if(current!==expectedIncarnation)throw problem('The reviewed group changed. Refresh its members before removing a lamp.',{needsReconfirmation:true,stale:true});
       if(raw.sync.membershipLocked)throw problem('Finish this group’s staged update before removing a member.');
@@ -435,13 +452,14 @@ export class Groups {
       // unconfirmed departures never authorize deleting their durable position.
       await this.pending(source,target,current);
       try{
-        await this.departMember(source,target,{requireReady:true});
-        const result=await this.finishMemberRemoval(coordinator,target,current,{requireReady:true});
+        const beforeDeparture=reviewCoordinator?async()=>reviewCoordinator(await this.fresh(coordinator)):null;
+        await this.departMember(source,target,{requireReady:true,reviewGuard,beforeDeparture});
+        const result=await this.finishMemberRemoval(coordinator,target,current,{requireReady:true,keepCoordinator,reviewCoordinator});
         return {id:source,target,saved:true,phase:'member-removed',confirmed:[target],pending:[],coordinatorStopped:result.phase==='dissolved'};
       }catch(error){
         return {id:source,target,saved:false,phase:'removal-pending',confirmed:[],pending:[{id:target,uncertain:uncertain(error),storageFailed:error?.storageFailed===true,needsReconfirmation:error?.needsReconfirmation===true,needsAuthorization:error?.needsAuthorization===true}],coordinatorStopped:false};
       }
-    }));
+    },null,reviewGuard));
   }
   dissolve(id,{allowLegacy=false,reconfirm=false,expectedIncarnation,expectedMemberIds,isCurrent,requireExpanded=false}={}){
     const reviewGuard = () => {

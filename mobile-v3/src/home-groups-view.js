@@ -3,7 +3,8 @@ import { mountInlineName } from './inline-name.js';
 const recheckDelay = 4000;
 const maxAutomaticRechecks = 4;
 
-export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup, rename, onResult }) {
+export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup, rename, onResult,
+  savedGroups = () => [], openSavedGroup, renameSavedGroup, deleteSavedGroup }) {
   const root = document.getElementById('home-groups');
   const template = document.getElementById('home-group-card-template');
   const feedback = document.getElementById('home-group-feedback');
@@ -204,13 +205,23 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
     const editor = mountInlineName(prefix, { label: 'group', limit: 64, save(target, value, signal) {
       signal.throwIfAborted();
       if (!active(target.scope)) throw Error('Open the Home that owns this group and try again.');
-      rename(target, value);
+      if (card.data.saved) renameSavedGroup(card.data.saved, value);
+      else rename(target, value);
       render();
     } }, suffix => fields[suffix.slice(1)]);
     const card = { node, fields, editor, data, scope: value, reviewing: false };
-    fields['edit-name'].onclick = () => beginRename(card);
-    fields.delete.onclick = () => offerDelete(card);
-    fields.open.onclick = () => openGroup(data.id);
+    fields['edit-name'].onclick = () => card.data.saved ? card.editor.start() : beginRename(card);
+    fields.delete.onclick = () => {
+      const saved = card.data.saved;
+      if (!saved) return offerDelete(card);
+      if (!active(card.scope) || !globalThis.confirm(`Delete ${saved.name}? This group has no lamps.`)) return;
+      try {
+        deleteSavedGroup(saved);
+        render();
+        document.getElementById('home-title').focus({ preventScroll: true });
+      } catch (error) { feedback.textContent = error.message; }
+    };
+    fields.open.onclick = () => card.data.saved ? openSavedGroup(card.data.saved) : openGroup(data.id);
     return card;
   }
 
@@ -223,7 +234,10 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
       lastScope = value;
     }
     const pending = new Map(deletion.pending(value).map(item => [item.id, item]));
-    const rows = directory.rows.filter(row => row.group?.role === 1);
+    const saved = savedGroups(value);
+    const oldGroups = new Set(saved.map(record => record.id));
+    const rows = directory.rows.filter(row => row.group?.role === 1 && !oldGroups.has(row.id + '.' + row.group.incarnation));
+    for (const [id, item] of pending) if (oldGroups.has(id + '.' + item.incarnation)) pending.delete(id);
     const content = rows.map(row => {
       const saved = pending.get(row.id);
       const applicable = saved && (!row.group.incarnation || saved.incarnation === row.group.incarnation);
@@ -233,6 +247,9 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
     for (const saved of pending.values()) {
       content.push({ key: 'pending-' + saved.id, id: saved.id, name: saved.name || label(directory.entry(saved.id)), pending: saved });
     }
+    for (const record of saved) {
+      content.push({ key: 'empty-' + record.id, id: record.id, name: record.name, saved: record, pending: null });
+    }
     content.forEach((data, index) => {
       let card = cards.get(data.key);
       if (!card) {
@@ -241,8 +258,9 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
       }
       card.data = data;
       card.scope = value;
-      const canEdit = writable(data.row, value) && !data.pending;
-      const incarnation = data.row?.group?.incarnation;
+      const updating = data.saved && (data.saved.phase === 'preparing' || data.saved.remaining.length > 0 || data.saved.attempt);
+      const canEdit = data.saved ? !updating : writable(data.row, value) && !data.pending;
+      const incarnation = data.saved?.incarnation ?? data.row?.group?.incarnation;
       const { editor, fields, node } = card;
       editor.update({ id: data.id, scope: value, incarnation, name: data.name,
         key: identity(value, data.id, incarnation), editable: canEdit && Boolean(incarnation) });
@@ -250,12 +268,15 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
       fields['edit-name'].setAttribute('aria-label', 'Edit ' + data.name + ' name');
       fields.delete.hidden = !canEdit && !data.pending;
       fields.delete.setAttribute('aria-label', (data.pending ? 'Finish deleting ' : 'Delete group ') + data.name);
-      fields.open.setAttribute('aria-label', 'Open group controls for ' + data.name);
+      const action = data.saved ? (updating ? 'Continue group change' : 'Add lamps') : 'Open group controls';
+      fields.open.textContent = action;
+      fields.open.setAttribute('aria-label', action + (data.saved ? ' to ' : ' for ') + data.name);
       fields.open.hidden = Boolean(data.pending);
       if (data.pending || fields.feedback.dataset.pending === 'true') {
         fields.feedback.dataset.pending = String(Boolean(data.pending));
         fields.feedback.textContent = data.pending ? 'Deletion pending. Choose the trash icon to finish.' : '';
       }
+      if (data.saved) fields.feedback.textContent = updating ? 'Group change pending.' : 'No lamps in this group.';
       if (root.children[index] !== node) root.insertBefore(node, root.children[index] ?? null);
     });
     const keys = new Set(content.map(data => data.key));
