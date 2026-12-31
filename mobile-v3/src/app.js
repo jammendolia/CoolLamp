@@ -48,10 +48,10 @@ async function digestPrivateUpdate(bytes) {
   return result.sha256;
 }
 const removalLabels = {
-  waiting: 'Unavailable. The main lamp still lists this lamp in the group.',
+  waiting: 'Unavailable. This lamp still has a saved place in the group.',
   'still-member': 'This lamp is reachable and still belongs to the group.',
-  departed: 'Departure verified. The main lamp still lists its saved place.',
-  cleared: 'The main lamp no longer lists this lamp in the group.'
+  departed: 'Departure verified. Its place in the group is still saved.',
+  cleared: 'This lamp no longer has a place in the group.'
 };
 
 let group = null;
@@ -314,8 +314,8 @@ function changeBlock() {
   if (connected && groupActionNeedsCheck) return 'Confirming the last group change…';
   if (connected && group?.needsCheck) return 'Checking the group’s connection.';
   if (!connected || !group?.snapshot) return groupAccessNeeded ? 'Open Connection settings to reconnect.' :
-    'Trying to reconnect to the main lamp. You can also check now.';
-  if (group.snapshot.busy) return 'The main lamp is busy. Check status when it finishes.';
+    'Trying to reconnect to the group. You can also check now.';
+  if (group.snapshot.busy) return 'The group is busy. Check status again shortly.';
   return '';
 }
 
@@ -332,7 +332,7 @@ function renderGroupEffects(snapshot, name) {
   $('group-effect-picker').hidden = !visible;
   $('group-effect-unavailable').hidden = visible;
   if (!visible) {
-    setText($('group-effect-unavailable'), connected ? 'No effects are available for this group.' : 'Connect to the main lamp to load effects.');
+    setText($('group-effect-unavailable'), connected ? 'No effects are available for this group.' : 'Reconnect to the group to load effects.');
     groupEffectWheel.render([], null, true);
     return;
   }
@@ -384,7 +384,7 @@ function renderRemovals(snapshot) {
     const saved = snapshot?.members.some(member => member.id === candidate.id);
     if (saved && result !== 'cleared') count += 1;
     const detail = result ? removalLabels[result] : saved ? 'Saved place. Check to see if the lamp has left.' :
-      snapshot ? 'No saved place in this group.' : 'Connect to the main lamp to check this lamp.';
+      snapshot ? 'No saved place in this group.' : 'Reconnect to the group to check this lamp.';
     setText($(`removal-${candidate.id}`), detail);
   }
   setText($('pending-count'), count ? `${count} to check` : '');
@@ -515,7 +515,7 @@ async function openEnrolledGroup(id, back) {
     await refreshEnrollmentDirectory(id).catch(() => {});
   }
   if (directory.entry(id)?.group?.role === 1) return openGroup(back, id);
-  setText($('devices-feedback'), 'The main lamp saved the group. Refresh Devices when the lamp is online.');
+  setText($('devices-feedback'), 'The group was saved. Refresh Devices when its lamps are online.');
 }
 
 function groupNameTarget() {
@@ -534,20 +534,20 @@ function render({ passive = false } = {}) {
   groupNameEditor.update(groupNameTarget());
   const snapshot = group?.snapshot;
   const followers = (snapshot?.members ?? []).filter(member => member.id !== group?.id);
-  const online = followers.filter(member => member.online).length;
-  const unavailable = followers.length - online;
+  const playing = followers.filter(member => member.online).length + Number(Boolean(snapshot && !snapshot.coordinatorPaused));
+  const outside = (snapshot?.members.length ?? 0) - playing;
   const scene = snapshot?.scene > 0;
   const name = scene ? snapshot.sceneCatalog?.find(entry => entry.id === snapshot.scene)?.name || 'Group scene' :
     snapshot?.catalog.find(entry => entry.id === snapshot.effect)?.name;
   const look = snapshot && name ? `${name} · ${snapshot.power ? 'On' : 'Off'}` : '';
-  setText($('connection-state'), !connected ? (working ? 'Checking the main lamp…' : 'The main lamp’s connection needs a check.') :
-    unavailable ? `${unavailable} ${unavailable === 1 ? 'lamp is' : 'lamps are'} outside group playback.` :
-      online ? `${online + 1} lamps connected for group playback.` : 'Main lamp connected.');
-  $('group-open-devices').hidden = !connected || !unavailable;
+  setText($('connection-state'), !connected ? (working ? 'Checking the group connection…' : 'The group’s connection needs a check.') :
+    outside ? `${outside} ${outside === 1 ? 'lamp is' : 'lamps are'} outside group playback.` :
+      `${playing} ${playing === 1 ? 'lamp' : 'lamps'} connected for group playback.`);
+  $('group-open-lamps').hidden = !snapshot?.members.length;
   $('unavailable-member-note').hidden = !connected || !followers.some(eligibleOfflineMember);
   setText($('unavailable-member-note'), snapshot?.offlineRevocationV1 ?
     'You can permanently remove a lamp you no longer have.' :
-    'This main lamp needs a firmware update to remove lamps that can’t reconnect.');
+    'A firmware update is needed to remove lamps that can’t reconnect.');
   const lastConfirmed = !connected || group?.needsCheck ? 'Last confirmed · ' : '';
   setText($('confirmed-state'), look ? `${lastConfirmed}${scene ? 'Across the room' : 'Mirror'} · ${look}` : '');
   setText($('status'), status || (snapshot ? changeBlock() : ''));
@@ -619,7 +619,7 @@ function observeGroup() {
       groupFailures++;
       if (error.needsPassword || error.status === 401) {
         connectionFailed(error);
-        status = 'Enter the main lamp’s access password to reconnect.';
+        status = 'Enter the lamp access password in Connection settings to reconnect the group.';
       } else if (groupFailures >= 2) {
         connected = false;
         if (!working) status = '';
@@ -646,7 +646,7 @@ async function run(message, action, onFailure) {
   }
   catch (error) {
     onFailure?.(error);
-    status = groupActionNeedsCheck ? changeBlock() : error.message || 'Couldn’t reach the main lamp.';
+    status = groupActionNeedsCheck ? changeBlock() : error.message || 'Couldn’t reach the group.';
   } finally {
     working = false;
     render();
@@ -665,7 +665,7 @@ async function verifyConnection(target = group, signal) {
   else {
     if (!address) await locateGroup(target, signal);
     signal?.throwIfAborted();
-    if (!address) throw new Error('Check the main lamp’s address in Connection settings.');
+    if (!address) throw new Error('Check the group connection address in Connection settings.');
     const nextAddress = address;
     const access = password;
     const factoryAccess = selectedGroup?.factoryWifiAccess;
@@ -832,7 +832,11 @@ $('group-mode-mirror').onclick = () => browseGroupEffects('mirror');
 $('group-mode-across').onclick = () => browseGroupEffects('across');
 $('check-status').onclick = connect;
 $('check-offline-removal').onclick = connect;
-$('group-open-devices').onclick = () => devices.show('devices');
+$('group-open-lamps').onclick = () => {
+  const heading = $('membership-title');
+  heading.focus({ preventScroll: true });
+  heading.scrollIntoView({ block: 'start' });
+};
 $('check-removals').onclick = () => run('Checking saved group membership…', async () => {
   if (!removalCandidates.length || group?.id !== previewGroup?.leaderId) return;
   $('membership').open = true;
@@ -854,7 +858,7 @@ $('connect-form').onsubmit = event => {
   clearPasswordField($('lamp-password'));
   if (!group) return;
   const pendingRemoval = group.pendingOfflineRemoval;
-  return run('Connecting to the main lamp…', async () => {
+  return run('Connecting to the group…', async () => {
     await group.connect(nextAddress, nextPassword || password);
     address = nextAddress;
     if (nextPassword) {

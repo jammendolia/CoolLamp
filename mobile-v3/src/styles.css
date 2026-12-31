@@ -45,8 +45,8 @@ button, input, select { min-block-size: 2.75rem; }
 
 .name-heading { display: flex; align-items: center; gap: .375rem; }
 .name-heading h1 { min-inline-size: 0; overflow-wrap: anywhere; }
-.name-pencil { display: inline-grid; flex: 0 0 2.75rem; place-items: center; block-size: 2.75rem; border-radius: .75rem; }
-.name-pencil:hover { background: var(--mint); }
+:is(.name-pencil, .home-settings-button) { display: inline-grid; flex: 0 0 2.75rem; place-items: center; block-size: 2.75rem; border-radius: .75rem; }
+:is(.name-pencil, .home-settings-button):hover { background: var(--mint); }
 .inline-name-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .inline-name-form input {
   flex: 1 1 10rem; min-inline-size: 0; inline-size: 100%; border: 1px solid var(--line);

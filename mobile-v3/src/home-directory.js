@@ -35,7 +35,8 @@ function membership(sync, id) {
   return Object.freeze({
     role, leader, active: role === 0 ? false : bool(sync.active), paused: role === 0 ? false : bool(sync.paused),
     incarnation: typeof sync.incarnation === 'string' && incarnationId.test(sync.incarnation) ? sync.incarnation : null,
-    version: [1, 2, 3].includes(sync.version) ? sync.version : null
+    version: [1, 2, 3].includes(sync.version) ? sync.version : null,
+    ...(role === 1 && sync.coordinatorSoloV1 === true && { coordinatorSoloV1: true })
   });
 }
 

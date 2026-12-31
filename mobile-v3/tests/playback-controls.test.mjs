@@ -6,7 +6,7 @@ import { lampPlaybackView } from '../src/playback-controls.js';
 const groupId = '001122334455';
 const state = group => ({ power: true, brightness: 128, mode: 1, group });
 
-test('standalone and paused lamps expose individual controls without group-only actions', () => {
+test('standalone and paused lamps expose individual controls', () => {
   const standalone = lampPlaybackView({ route: 'wifi', setupComplete: true, groupId,
     state: state({ role: 0, active: false, paused: false, leader: null, canControl: true }) });
   assert.deepEqual(standalone, { following: false, ownGroup: false, waiting: false, separate: false,
@@ -16,7 +16,7 @@ test('standalone and paused lamps expose individual controls without group-only 
     state: state({ role: 2, active: false, paused: true, leader: groupId, canControl: true }) });
   assert.equal(paused.controls, true);
   assert.equal(paused.returnToGroup, true);
-  assert.equal(paused.openGroup, false);
+  assert.equal(paused.openGroup, true);
 });
 
 test('active and waiting followers keep individual controls fenced behind group actions', () => {
@@ -31,6 +31,26 @@ test('active and waiting followers keep individual controls fenced behind group 
   assert.equal(waiting.controls, false);
   assert.equal(waiting.useSeparately, true);
   assert.equal(waiting.returnToGroup, false);
+});
+
+test('a coordinating lamp can go solo and return when its firmware supports it', () => {
+  const context = { route: 'wifi', setupComplete: true, groupId };
+  const group = { role: 1, active: true, paused: false, leader: groupId, canControl: false };
+  const legacy = lampPlaybackView({ ...context, state: state(group) });
+  assert.equal(legacy.openGroup, true);
+  assert.equal(legacy.controls, false);
+  assert.equal(legacy.useSeparately, false);
+
+  const capable = { ...group, coordinatorSoloV1: true };
+  const joined = lampPlaybackView({ ...context, state: state(capable) });
+  assert.equal(joined.openGroup, true);
+  assert.equal(joined.useSeparately, true);
+  assert.equal(joined.controls, false);
+
+  const solo = lampPlaybackView({ ...context, state: state({ ...capable, active: false, paused: true, canControl: true }) });
+  assert.equal(solo.openGroup, true);
+  assert.equal(solo.returnToGroup, true);
+  assert.equal(solo.controls, true);
 });
 
 test('an unverified or unreachable group cannot accept changes from an individual card', () => {

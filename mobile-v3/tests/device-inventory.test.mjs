@@ -62,10 +62,12 @@ function fixture({ setupGrant, extendedCatalog = false, credential, authorizatio
   const catalogEntryReads = [];
   lamp.bluetoothCatalogAttempts = 0;
   const syncStatus = () => ({ version: 3, role: lamp.groupRole, active: lamp.active, paused: lamp.paused, count: lamp.visualCount,
-    leader: lamp.groupRole === 2 ? lamp.leader : lamp.groupRole === 1 ? lamp.id : '', incarnation: lamp.incarnation });
+    leader: lamp.groupRole === 2 ? lamp.leader : lamp.groupRole === 1 ? lamp.id : '', incarnation: lamp.incarnation,
+    ...(lamp.coordinatorSoloV1 && { coordinatorSoloV1: true }) });
   function applyLight(fields, route) {
     assert.equal(fields.target, lamp.id);
     assert.equal(fields.bootSession, lamp.bootSession);
+    assert.equal(fields.individual, lamp.coordinatorSoloV1 && lamp.groupRole === 1 && lamp.paused ? '1' : undefined);
     lightChanges.push({ fields, route });
     if (fields.mode) lamp.mode = Number(fields.mode);
     if (fields.power) lamp.power = Number(fields.power) === 1;
@@ -75,10 +77,10 @@ function fixture({ setupGrant, extendedCatalog = false, credential, authorizatio
   }
   function applyGroup(fields, route) {
     assert.equal(fields.expectedIncarnation, lamp.incarnation);
-    assert.equal(lamp.groupRole, 2);
+    assert(lamp.groupRole === 2 || lamp.groupRole === 1 && lamp.coordinatorSoloV1);
     groupChanges.push({ ...fields, route });
     lamp.paused = fields.action === 'pause';
-    lamp.active = false;
+    lamp.active = lamp.groupRole === 1 && !lamp.paused;
     lamp.visualCount = 0;
     return 'Group state saved.';
   }
@@ -1776,6 +1778,39 @@ test('live Bluetooth participation distinguishes a follower handoff from waiting
     { action: 'resume', expectedIncarnation: incarnation, route: 'bluetooth' }
   ]);
 });
+
+for (const route of ['bluetooth', 'wifi']) {
+  test('a coordinating lamp pauses and returns over ' + route + ' without losing membership', async () => {
+    const f = fixture();
+    Object.assign(f.lamp, { groupRole: 1, active: true });
+    if (route === 'wifi') await f.setup.rememberLan({ id, name, address: '192.168.80.51' });
+    else await f.setup.pair({ candidate });
+    await assert.rejects(f.setup.pauseFollowing(id), /Check this lamp’s group/);
+    assert.deepEqual(f.groupChanges, []);
+
+    f.lamp.coordinatorSoloV1 = true;
+    await f.setup.read(id);
+    await assert.rejects(f.setup.setPower(id, true), /Open the group/);
+    const groupIdentity = { expectedLeader: id, expectedIncarnation: incarnation };
+    const solo = await f.setup.pauseFollowing(id, groupIdentity);
+    assert.equal(solo.groupChange.outcome, 'paused');
+    assert.equal(solo.state.group.canControl, true);
+    assert.equal(solo.state.group.role, 1);
+    assert.equal(solo.state.group.incarnation, incarnation);
+    assert.equal((await f.setup.setPower(id, true)).state.power, true);
+    assert.equal((await f.setup.setBrightness(id, 98)).state.brightness, 98);
+    assert.equal((await f.setup.selectEffect(id, 3)).state.mode, 3);
+    assert(f.lightChanges.every(change => change.route === route && change.fields.individual === '1'));
+
+    const joined = await f.setup.resumeFollowing(id, groupIdentity);
+    assert.equal(joined.groupChange.outcome, 'following');
+    assert.equal(joined.state.group.canControl, false);
+    assert.equal(joined.state.group.leader, id);
+    assert.equal(joined.state.group.incarnation, incarnation);
+    assert.deepEqual(f.groupChanges, ['pause', 'resume'].map(action => ({ action, expectedIncarnation: incarnation, route })));
+    await assert.rejects(f.setup.setPower(id, false), /Open the group/);
+  });
+}
 
 test('a standalone lamp selects extended effects over BLE using actual catalog and revision despite a legacy status byte', async () => {
   const f = fixture({ extendedCatalog: true });

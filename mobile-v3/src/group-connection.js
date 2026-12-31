@@ -85,7 +85,17 @@ function readSnapshot(lamp, raw, { id: target, name: label, memberName }) {
       !Number.isInteger(sync.scene) || sync.scene < 0) {
     throw new Error(`${label} returned incomplete group settings.`);
   }
-  const catalog = selectableCatalog(lamp.catalog).map(({ id, name }) => Object.freeze({ id, name }));
+  const coordinatorSoloV1 = sync.coordinatorSoloV1 === true;
+  const playback = coordinatorSoloV1 ? sync.groupPlayback : raw;
+  if (coordinatorSoloV1 && (!isSession(sync.session) || typeof sync.paused !== 'boolean' ||
+      !Number.isInteger(playback?.mode) || playback.mode < 1 || !isBrightness(playback.brightness) ||
+      typeof playback.power !== 'boolean' || !Number.isInteger(playback.maxEffect) ||
+      playback.maxEffect < playback.mode || playback.maxEffect > 255)) {
+    throw new Error('The group did not confirm its playback settings.');
+  }
+  const catalog = selectableCatalog(lamp.catalog)
+    .filter(({ id }) => !coordinatorSoloV1 || id <= playback.maxEffect)
+    .map(({ id, name }) => Object.freeze({ id, name }));
   const settings = sceneSettings(sync);
   const microphone = (raw.audio ?? lamp.raw?.audio)?.installed === true;
   const sceneCatalog = availableGroupScenes(sync).map(scene => {
@@ -101,9 +111,11 @@ function readSnapshot(lamp, raw, { id: target, name: label, memberName }) {
     Array.isArray(revoked) && revoked.length <= 32 && new Set(revoked).size === revoked.length &&
     revoked.every(id => isId(id) && !members.some(member => member.id === id));
   return Object.freeze({
-    effect: raw.mode,
-    power: raw.power,
-    brightness: raw.brightness,
+    effect: playback.mode,
+    power: playback.power,
+    brightness: playback.brightness,
+    coordinatorSoloV1,
+    coordinatorPaused: coordinatorSoloV1 && sync.paused,
     catalog: Object.freeze(catalog),
     scene: sync.scene,
     sceneCatalog: Object.freeze(sceneCatalog),
@@ -112,7 +124,7 @@ function readSnapshot(lamp, raw, { id: target, name: label, memberName }) {
     members: Object.freeze(members),
     groupVersion: sync.version,
     incarnation: sync.incarnation,
-    session: offlineRevocationV1 ? sync.session : null,
+    session: offlineRevocationV1 || coordinatorSoloV1 ? sync.session : null,
     offlineRevocationV1,
     revokedMembers: Object.freeze(offlineRevocationV1 ? [...revoked] : []),
     busy: sync.membershipLocked === true || raw.calibration?.active === true || [1, 3, 4].includes(raw.firmware?.phase)
@@ -373,8 +385,8 @@ export class GroupConnection {
   }
 
   async #verifyGroupRoute(lamp, before, path, fields, expected, signal) {
-    // These routes authenticate the verified boot token but have no atomic group
-    // compare-and-set. Confirm the boot, order, settings and light after one POST.
+    // Older routes authenticate the boot token. New group playback also checks
+    // the saved incarnation and session. Confirm the result after one POST.
     let dispatched = false;
     try {
       await lamp.request(path, fields, undefined, () => {
@@ -390,6 +402,10 @@ export class GroupConnection {
         this.#needsCheck = true;
         throw changedSession(this.name);
       }
+      if (path === '/api/group/playback' && error.confirmed && error.status === 409) {
+        this.#needsCheck = true;
+        throw changedGroup();
+      }
       if (isConfirmedPreexecutionRefusal(error)) throw readError(error, this.name);
       throw this.#uncertain();
     }
@@ -400,7 +416,10 @@ export class GroupConnection {
     } catch {
       throw this.#uncertain();
     }
-    if (!sameGroup(before.snapshot, after.snapshot) || !sameScene(expected.sceneSettings, after.snapshot.sceneSettings) ||
+    if (before.revision.bootSession !== after.revision.bootSession ||
+        !sameGroup(before.snapshot, after.snapshot) ||
+        before.snapshot.coordinatorSoloV1 && before.snapshot.session !== after.snapshot.session ||
+        !sameScene(expected.sceneSettings, after.snapshot.sceneSettings) ||
         after.snapshot.effect !== (expected.effect ?? before.snapshot.effect) ||
         after.snapshot.brightness !== (expected.brightness ?? before.snapshot.brightness) ||
         after.snapshot.power !== expected.power) {
@@ -442,11 +461,32 @@ export class GroupConnection {
       { sceneSettings, effect, power: current.power, brightness }, signal);
   }
 
+  #changeGroupPlayback(lamp, opened, before, field, value, signal) {
+    const current = before.snapshot;
+    if (!sameGroup(opened, current) || opened.session !== current.session || field === 'mode' && opened.scene !== current.scene) {
+      this.#needsCheck = true;
+      throw changedGroup();
+    }
+    if (!current.sceneSettings) throw new Error('Check status to verify the group’s playback.');
+    const key = field === 'mode' ? 'effect' : field;
+    if (field === 'mode' && !current.catalog.some(effect => effect.id === value)) {
+      throw new Error('That effect is unavailable for group playback.');
+    }
+    if (current[key] === value && (field !== 'mode' || current.mirror)) return current;
+    const settings = field === 'mode' ? { ...current.sceneSettings, scene: 0 } : current.sceneSettings;
+    const expected = { power: current.power, [key]: value, sceneSettings: settings };
+    return this.#verifyGroupRoute(lamp, before, '/api/group/playback', {
+      expectedIncarnation: current.incarnation, expectedSession: current.session,
+      [field]: field === 'power' ? Number(value) : value
+    }, expected, signal);
+  }
+
   async #change(field, value, signal) {
     return this.#run(async () => {
       const lamp = this.#connected();
       const opened = this.#snapshot;
       const before = await this.#preflight(lamp, signal);
+      if (before.snapshot.coordinatorSoloV1) return this.#changeGroupPlayback(lamp, opened, before, field, value, signal);
       if (field === 'brightness' && (!opened.mirror || !before.snapshot.mirror)) {
         return this.#previewFromScene(lamp, opened, before, { effect: before.snapshot.effect, brightness: value }, signal);
       }

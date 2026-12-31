@@ -6,6 +6,7 @@ import { LampTransport } from '../../mobile/src/transport.js';
 import { decodeWifiSetup, WIFI_SETUP, wifiCredentials, wifiSetupMessage } from '../../mobile/src/wifi-setup.js';
 import { WifiTransport } from '../../mobile/src/wifi.js';
 import { confirmNearbyLamp } from './nearby-discovery.js';
+import { supportsSeparatePlayback } from './playback-controls.js';
 import { lampPreviewFromState, lampPreviewScene } from './lamp-preview-state.js';
 
 const inventoryKey = 'coollamp.preview.devices.v1';
@@ -121,15 +122,20 @@ export function lightWithGroup(state, sync, raw) {
   const leader = verified && role !== 0 && canonical.test(sync.leader || '') && (role === 1) === (sync.leader === state.target)
     ? sync.leader : null;
   const incarnation = leader && incarnationId.test(sync.incarnation || '') ? sync.incarnation : null;
-  const canControl = role === 0 || (role === 2 && active === false && paused === true && leader !== null);
-  const group = Object.freeze({ role, active, paused, leader, incarnation, canControl, version: verified ? sync.version : null });
+  const coordinatorSoloV1 = Boolean(role === 1 && verified && sync.coordinatorSoloV1 === true);
+  const canPlaySeparately = role === 2 || coordinatorSoloV1 && incarnation !== null;
+  const group = Object.freeze({
+    role, active, paused, leader, incarnation, version: verified ? sync.version : null,
+    ...(coordinatorSoloV1 && { coordinatorSoloV1 }),
+    canControl: role === 0 || canPlaySeparately && active === false && paused === true && leader !== null
+  });
   const previewState = raw?.mode === state.mode ? lampPreviewFromState(raw)?.state : undefined;
   return Object.freeze({ ...previewState, ...state, group, scenePreview: verified ? lampPreviewScene(sync) : null });
 }
 
 function sameSavedGroup(before, after) {
   return after.role === before.role && after.leader === before.leader && after.incarnation === before.incarnation &&
-    after.version === before.version;
+    after.version === before.version && after.coordinatorSoloV1 === before.coordinatorSoloV1;
 }
 
 function groupOutcome(group, pause) {
@@ -758,7 +764,7 @@ export class LampDeviceSetup {
   #rememberGroupAccess(device, state, token) {
     const { group } = state;
     this.#groupAccess.delete(device.id);
-    if (state.target !== device.id || group.role !== 2 || !group.leader || !group.incarnation ||
+    if (state.target !== device.id || !supportsSeparatePlayback(group) || !group.leader || !group.incarnation ||
         ![2, 3].includes(group.version) || !this.#validLampToken(token)) return;
     if (this.#groupAccess.size === 128) this.#groupAccess.delete(this.#groupAccess.keys().next().value);
     // Runtime-only token. A fresh revision and token-protected sync page must
@@ -1358,13 +1364,18 @@ export class LampDeviceSetup {
         // Both routes use the same compare-and-set receipt endpoint. Legacy
         // direct BLE effect/power operations can silently pause a follower.
         const markSubmitted = () => { link.guard(); submitted = true; };
+        let individual = false;
         const session = new LampExperienceSession({ request: async (path, data) => {
           if (path === '/api/revision') {
             const before = await link.read();
             if (!before.group.canControl) throw Error('Open the group to change this lamp, or choose Use separately.');
+            individual = before.group.coordinatorSoloV1 === true;
             return before;
           }
-          return link.request(path, data, path === '/api/state/patch' ? markSubmitted : null);
+          if (path === '/api/state/patch') {
+            return link.request(path, individual ? { ...data, individual: 1 } : data, markSubmitted);
+          }
+          return link.request(path, data);
         } }, device.id);
         await session.negotiate();
         let result;
@@ -1462,7 +1473,7 @@ export class LampDeviceSetup {
 
   async #groupLink(device, signal, checkOnly = false) {
     let wifiError;
-    if (device.wifiAddress && this.#http) {
+    if (device.wifiAddress && this.#http && (this.#wifiAvailable() !== false || !device.accessoryId)) {
       try { return await this.#wifiGroupLink(device, signal, checkOnly); }
       catch (error) {
         signal?.throwIfAborted();
@@ -1521,7 +1532,7 @@ export class LampDeviceSetup {
       if (this.#uncertain.has(id)) throw Error('Check the lamp’s current state before trying another change.');
       const link = await this.#groupLink(this.#saved(id), signal);
       const { group } = link.before;
-      if (group.role !== 2 || ![2, 3].includes(group.version) || !group.leader || !group.incarnation ||
+      if (!supportsSeparatePlayback(group) || ![2, 3].includes(group.version) || !group.leader || !group.incarnation ||
           typeof group.active !== 'boolean' || (!pause && group.active) || group.paused !== !pause ||
           (expectedLeader != null && group.leader !== expectedLeader) ||
           (expectedIncarnation != null && group.incarnation !== expectedIncarnation)) {
@@ -1555,7 +1566,7 @@ export class LampDeviceSetup {
     return this.#run(async () => {
       const link = await this.#groupLink(this.#saved(id), signal, true);
       const { group } = link.before;
-      if (group.role !== 2 || !group.leader || !group.incarnation || typeof group.active !== 'boolean' ||
+      if (!supportsSeparatePlayback(group) || !group.leader || !group.incarnation || typeof group.active !== 'boolean' ||
           typeof group.paused !== 'boolean' || (expectedLeader != null && group.leader !== expectedLeader) ||
           (expectedIncarnation != null && group.incarnation !== expectedIncarnation)) {
         throw Error('Could not confirm this lamp’s saved group.');

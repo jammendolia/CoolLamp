@@ -1,7 +1,7 @@
 import { mountBrightness } from './brightness-control.js';
 import { mountInlineName } from './inline-name.js';
 import { retryRecoveredWifiRead } from './home-recovery.js';
-import { lampPlaybackView } from './playback-controls.js';
+import { lampPlaybackView, supportsSeparatePlayback } from './playback-controls.js';
 import { createLampPreviewArt, setLampPreviewArt } from './lamp-preview-art.js';
 import { mountEffectWheel } from './effect-wheel.js';
 import { clearPasswordField } from './password-visibility.js';
@@ -88,7 +88,7 @@ function setupFailure(error, { blinking, confirmed }) {
 
 function visibleHomeLampShortcut(device) {
   if (!device.setupComplete) return false;
-  return device.group?.role === 0 || device.group?.role === 2 && device.group.paused === true ||
+  return device.group?.role === 0 || supportsSeparatePlayback(device.group) && device.group.paused === true ||
     (!device.group && Boolean(device.accessoryId || device.legacyAccessoryId) && !device.wifiAddress);
 }
 
@@ -251,9 +251,9 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     const devices = rows.map(device => {
       const leader = groupLeader(device);
       const belonging = leader ? groupLabel(leader) || 'Saved group' : device.group?.role === 0 ? 'No group' : 'Group unknown';
-      const association = device.status === 'online' && device.group?.role === 2;
+      const association = device.status === 'online' && supportsSeparatePlayback(device.group);
       const playback = association && device.group.paused === true ? 'Playing separately' :
-        association && device.group.paused === false && device.group.active === false ? 'Waiting for group' : '';
+        association && device.group.role === 2 && device.group.paused === false && device.group.active === false ? 'Waiting for group' : '';
       const bluetoothOnly = Boolean(device.accessoryId || device.legacyAccessoryId) && !device.wifiAddress;
       const shared = household?.live && device.accessSource === 'household';
       const presence = shared ? (waitingForSharedAccess(device) ? 'Waiting for access' : 'Check connection') :
@@ -282,11 +282,10 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     for (const [index, member] of (snapshot?.members ?? []).entries()) {
       const device = lampRow(member.id);
       const name = device?.name ?? member.name;
-      const coordinator = member.id === leaderId;
-      const isSeparate = Boolean(device?.group?.leader && device.group.leader === leaderId && device.group.paused === true);
-      const status = !connected ? coordinator ? 'Main lamp · Last confirmed' : 'Last confirmed member' :
-        coordinator ? 'Main lamp' : isSeparate ? 'Playing separately' :
-          member.online ? 'Playing in this group' : 'Unavailable for group playback';
+      const isSeparate = member.id === leaderId ? snapshot.coordinatorPaused === true :
+        device?.group?.leader === leaderId && device.group.paused === true;
+      const status = !connected ? 'Last confirmed member' : isSeparate ? 'Playing separately' :
+        member.online ? 'Playing in this group' : 'Unavailable for group playback';
       let item = existing.get(member.id);
       if (!item) {
         item = document.createElement('li');
@@ -1100,7 +1099,10 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     text('detail-status', waitingForAccess ? sharingStatus : checkReturn ? 'Checking group playback.' : reconnecting ?
       'Reconnecting…' : previewStale ?
       'Connection lost. Trying to reconnect…' : lastConfirmed ? 'Check the lamp’s connection or current state to continue.' :
-      route === 'household' ? 'Ready to control in this Home.' : view.ownGroup && view.following ? `Playing with ${label}.` :
+      route === 'household' ? 'Ready to control in this Home.' :
+      route && view.following && playback.role === 1 && !supportsSeparatePlayback(playback) ?
+        'Playing in the group. This lamp needs a firmware update to play separately.' :
+      view.following ? `Playing with ${label}.` :
       view.waiting ? `Waiting for ${label}. Choose Use separately to control this lamp.` :
       view.separate ? `Playing separately. Its place in ${label} is saved.` :
       route === 'wifi' ? 'Connected over Wi-Fi' : route === 'bluetooth' ? 'Connected over Bluetooth' : 'Bring your phone near the lamp or check your home Wi-Fi.');
@@ -1119,7 +1121,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
       Boolean(route) && !view.controls && !detailNeedsCheck && !previewStale && !checkReturn;
     $('detail-refetch').disabled = Boolean(work) || reconnecting;
     $('detail-controls').hidden = !view.controls;
-    $('detail-open-group').hidden = !lampRow(leader) || !(view.openGroup || playback?.role === 1);
+    $('detail-open-group').hidden = !lampRow(leader) || !view.openGroup;
     $('detail-use-separately').hidden = !view.useSeparately || device.accessSource === 'household';
     $('detail-return-to-group').hidden = !view.returnToGroup || device.accessSource === 'household';
     $('detail-power').disabled = controlsBlocked;
@@ -1270,7 +1272,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     if (!row || work) return;
     if (!row.setupComplete && inventory.get(id)?.accessoryId) return resumeSetup(id, back === 'group' ? 'devices' : back);
     const leader = groupLeader(row);
-    if (back === 'home' && row.status === 'online' && (row.group?.role === 1 || row.group?.active && !row.group?.paused) && lampRow(leader)) {
+    if (back === 'home' && row.status === 'online' && !row.group?.paused && (row.group?.role === 1 || row.group?.active) && lampRow(leader)) {
       return group.open(back, leader, { focusEffects });
     }
     const device = { ...row, provisional: !inventory.get(id) };
@@ -1367,7 +1369,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
 
   function applyReturnStatus(result, attempt, verified = false) {
     const playback = result.state?.group;
-    const sameGroup = playback?.role === 2 && playback.leader === attempt.leader &&
+    const sameGroup = supportsSeparatePlayback(playback) && playback.role === attempt.role && playback.leader === attempt.leader &&
       (attempt.incarnation == null || playback.incarnation === attempt.incarnation);
     const outcome = verified ? (sameGroup && playback.paused === false && typeof playback.active === 'boolean' ? (playback.active ? 'following' : 'rejoining') :
       sameGroup && playback.paused === true ? 'unchanged' : 'different') : result.groupChange?.outcome;
@@ -1695,7 +1697,8 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
   $('detail-return-to-group').onclick = () => run(async signal => {
     const leader = detail?.state?.group?.leader;
     if (!leader) return;
-    const attempt = { id: shownId, reads: 0, leader, incarnation: detail.state.group.incarnation, label: groupLabel(leader) || 'the group' };
+    const { role, incarnation } = detail.state.group;
+    const attempt = { id: shownId, reads: 0, role, leader, incarnation, label: groupLabel(leader) || 'the group' };
     returning = attempt;
     showReturnDelivery(null);
     text('detail-feedback', `Returning to ${attempt.label}…`);

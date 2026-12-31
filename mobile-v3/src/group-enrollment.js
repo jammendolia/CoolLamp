@@ -186,7 +186,9 @@ export class GroupEnrollment {
   }
 
   #sharedReady(lease, raw) {
-    if (needsSharedEffect(raw.mode)) {
+    const mode = raw.sync.coordinatorSoloV1 === true && raw.sync.role === 1 ? raw.sync.groupPlayback?.mode : raw.mode;
+    if (!Number.isInteger(mode)) throw membershipError('Check the group’s current effect before changing its members.');
+    if (needsSharedEffect(mode)) {
       throw membershipError(`${lease.entry.name} is playing a solo effect. Choose a shared effect such as Fire before changing group membership.`);
     }
   }
@@ -371,10 +373,10 @@ export class GroupEnrollment {
       const before = await this.#fresh(coordinator);
       ungrouped(before);
       this.#sharedReady(coordinator, before);
-      if (!supportsGroupProtocol(before.sync, plan.protocol)) throw membershipError('The main lamp’s group support changed. Select again.');
+      if (!supportsGroupProtocol(before.sync, plan.protocol)) throw membershipError('Group support on the lamp changed. Select again.');
       onProgress(`Creating a group on ${coordinator.entry.name}…`);
       const { raw, refused } = await this.#setRole(coordinator, before, 1, code);
-      if (refused && raw?.sync.role === 0) throw membershipError('The main lamp declined the group change. Check its settings and try again.');
+      if (refused && raw?.sync.role === 0) throw membershipError('The lamp declined the group change. Check its settings and try again.');
       const confirmed = await this.#provesCreation(coordinator, raw, plan.protocol, invite => invite === code);
       if (!confirmed) {
         // Normal confirmation compares the in-memory invite directly. Hash it
@@ -393,7 +395,7 @@ export class GroupEnrollment {
       const order = orderIds(coordinator.lamp.raw.sync);
       if (!sameIds(order, [coordinator.entry.id])) {
         return this.#result(coordinator.entry, incarnation, 'ready', plan.followers.map(row => report(leases.get(row.id).entry, 'failed', 'Review the group’s saved members before adding lamps.')),
-          'The main lamp has saved group places that need review.', effectChanges);
+          'The group has saved places that need review.', effectChanges);
       }
       const members = await this.#joinAll(coordinator, plan.followers.map(row => leases.get(row.id).entry), { incarnation, protocol: plan.protocol, order, onProgress,
         open: id => leases.get(id) });
@@ -539,7 +541,7 @@ export class GroupEnrollment {
     const creation = intent?.leaderId === coordinator.entry.id && intent.incarnation === null ? intent : null;
     if (creation && raw.sync.role === 0 && raw.sync.session !== creation.beforeSession) {
       this.#pending.delete(coordinator.entry.id);
-      return this.#result(coordinator.entry, null, 'failed', result.members, 'The main lamp’s new session confirms it is still independent.', result.effectChanges);
+      return this.#result(coordinator.entry, null, 'failed', result.members, 'The lamp still reports independent playback.', result.effectChanges);
     }
     if (creation?.proof && this.now() <= creation.expiresAt &&
         await this.#provesCreation(coordinator, raw, creation.protocol, async invite => await this.digestInvitation(invite) === creation.proof)) {
@@ -549,8 +551,8 @@ export class GroupEnrollment {
     }
     if (creation?.proof && this.now() > creation.expiresAt) delete creation.proof;
     return this.#result(coordinator.entry, null, 'uncertain', result.members, raw.sync.role === 0 ?
-      'The main lamp currently reports no group. No membership was verified.' :
-      'The main lamp reports a group. Open its current group in Devices to review it.', result.effectChanges);
+      'The lamp currently reports no group. No membership was verified.' :
+      'The lamp already belongs to a group. Open its current group in Devices to review it.', result.effectChanges);
   }
 
   async check(result, { onProgress = () => {} } = {}) {

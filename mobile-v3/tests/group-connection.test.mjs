@@ -122,6 +122,20 @@ function fixture(selected) {
         revision++;
         return args.afterWrite() || { status: 200, data: 'Group scene saved.' };
       }
+      if (url.pathname === '/api/group/playback') {
+        if (fields.expectedIncarnation !== raw.sync.incarnation || fields.expectedSession !== raw.sync.session) {
+          return { status: 409, data: 'Group changed.' };
+        }
+        const playback = raw.sync.groupPlayback;
+        if ('mode' in fields) {
+          playback.mode = Number(fields.mode);
+          raw.sync.scene = 0;
+        }
+        if ('power' in fields) playback.power = fields.power === '1';
+        if ('brightness' in fields) playback.brightness = Number(fields.brightness);
+        revision++;
+        return args.afterWrite() || { status: 200, data: 'Group playback saved.' };
+      }
       if (url.pathname === '/api/group/revoke') return args.revoke(fields);
       if (url.pathname === '/api/power') {
         raw.power = fields.on === '1';
@@ -213,6 +227,39 @@ test('connects to the verified coordinator, exposes available effects and named 
   assert.doesNotMatch(JSON.stringify(group), /test-session|Authorization|token/i);
   assert.deepEqual(f.requests.map(({ method, path }) => [method, path]),
     [['GET', '/api/state/current'], ['GET', '/api/effects'], ['GET', '/api/descriptor']]);
+});
+
+test('group controls stay routed to group playback as the coordinator goes solo', async () => {
+  const f = fixture();
+  Object.assign(f.raw.sync, { paused: false, coordinatorSoloV1: true, session: 'c'.repeat(16), scene: 1,
+    groupPlayback: { mode: 1, power: false, brightness: 55, maxEffect: 2 } });
+  const group = await f.connection.connect();
+  assert.equal(group.coordinatorPaused, false);
+  assert.deepEqual(group.catalog.map(effect => effect.id), [1, 2]);
+
+  f.raw.sync.paused = true;
+  Object.assign(f.raw, { mode: 3, power: true, brightness: 90 });
+  assert.equal((await f.connection.setPower(true)).scene, 1);
+  assert.equal((await f.connection.setBrightness(120)).scene, 1);
+  const changed = await f.connection.changeEffect(2);
+  assert.equal(changed.coordinatorPaused, true);
+  assert.deepEqual([changed.effect, changed.power, changed.brightness, changed.mirror], [2, true, 120, true]);
+  assert.deepEqual([f.raw.mode, f.raw.power, f.raw.brightness], [3, true, 90]);
+  assert.deepEqual(changed.members, group.members);
+  assert.equal(changed.incarnation, group.incarnation);
+  const fence = { expectedIncarnation: group.incarnation, expectedSession: f.raw.sync.session };
+  assert.deepEqual(f.posts().map(({ path, fields }) => [path, fields]), [
+    ['/api/group/playback', { ...fence, power: '1' }],
+    ['/api/group/playback', { ...fence, brightness: '120' }],
+    ['/api/group/playback', { ...fence, mode: '2' }]
+  ]);
+});
+
+test('the group never falls back to local playback when a separate group state is missing', async () => {
+  const f = fixture();
+  Object.assign(f.raw.sync, { paused: true, coordinatorSoloV1: true, session: 'c'.repeat(16) });
+  await assert.rejects(f.connection.connect(), /did not confirm its playback/);
+  assert.deepEqual(f.posts(), []);
 });
 
 test('changes the effect on low-heap firmware without rereading full state or changing power or brightness', async () => {

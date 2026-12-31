@@ -107,8 +107,8 @@ export function mountGroupEnrollment({ enrollment, allowed = () => true, destina
     });
     list.replaceChildren(...rows);
     $('enrollment-description').textContent = result.leaderStatus === 'ready' ?
-      `${result.leaderName} is the main lamp.` : result.leaderStatus === 'failed' ?
-      'The main lamp is still separate.' : 'The main lamp hasn’t confirmed the group yet.';
+      'The group is ready.' : result.leaderStatus === 'failed' ?
+      'Group setup could not finish.' : 'Group setup is awaiting confirmation.';
     const waiting = needsCheck(result);
     setStatus(result.message || (waiting ? 'Check status to see which lamps have joined.' :
       result.members.every(member => member.status === 'joined') ?
