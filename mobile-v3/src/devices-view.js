@@ -314,11 +314,12 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
       if (current?.dataset.signature !== signature) {
         const subtitle = [room || 'No room set', groupLabel].filter(Boolean).join(' · ');
         row = listButton(name, subtitle, createLampPreviewArt(style), () => openDetail(id, 'home'), '›', presence);
+        row.className = 'home-lamp-card';
         row.dataset.deviceId = id;
         row.dataset.signature = signature;
         const changeEffect = document.createElement('button');
         changeEffect.type = 'button';
-        changeEffect.className = 'secondary-button home-effect-action';
+        changeEffect.className = 'secondary-button';
         changeEffect.textContent = 'Change effect';
         changeEffect.setAttribute('aria-label', `Change effect for ${name}`);
         changeEffect.onclick = () => openDetail(id, 'home', null, { focusEffects: true });

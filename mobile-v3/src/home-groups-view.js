@@ -141,7 +141,6 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
     const card = { node, fields, editor, data, scope: value, reviewing: false };
     fields['edit-name'].onclick = () => beginRename(card);
     fields.delete.onclick = () => offerDelete(card);
-    fields.effect.onclick = () => openGroup(data.id, { focusEffects: true });
     fields.open.onclick = () => openGroup(data.id);
     return card;
   }
@@ -182,9 +181,8 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
       fields['edit-name'].setAttribute('aria-label', 'Edit ' + data.name + ' name');
       fields.delete.hidden = !canEdit && !data.pending;
       fields.delete.setAttribute('aria-label', (data.pending ? 'Finish deleting ' : 'Delete group ') + data.name);
-      fields.effect.setAttribute('aria-label', 'Change effect for ' + data.name);
       fields.open.setAttribute('aria-label', 'Open group controls for ' + data.name);
-      fields.actions.hidden = Boolean(data.pending);
+      fields.open.hidden = Boolean(data.pending);
       if (data.pending || fields.feedback.dataset.pending === 'true') {
         fields.feedback.dataset.pending = String(Boolean(data.pending));
         fields.feedback.textContent = data.pending ? 'Deletion pending. Choose the trash icon to finish.' : '';
