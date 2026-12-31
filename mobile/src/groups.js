@@ -13,7 +13,7 @@ const membership = raw => ({role:raw.sync.role, leader:raw.sync.role ? raw.sync.
 const sameMembership = (raw, expected) => ['role','leader','version','incarnation'].every(key => membership(raw)[key] === expected[key]);
 const session = lamp => typeof lamp.raw?.token === 'string' ? lamp.raw.token : null;
 const removalLimit=64, removalBytes=32768;
-function removalIntents(value) {
+export function removalIntents(value) {
   if(value==null)return {version:2,sources:[]};
   if(![1,2].includes(value?.version)||!Array.isArray(value.sources)||value.sources.length>removalLimit||Object.keys(value).some(key=>!['version','sources'].includes(key)))throw problem('Saved group removal details could not be verified.',{storageFailed:true});
   const sources=new Set();
@@ -359,7 +359,7 @@ export class Groups {
   clearPending(source,target){return this.updateRemovalIntents(pending=>pending.get(source)?.delete(target));}
   beginDissolve(source,targets,current,reconfirm=false){return this.updateRemovalIntents((pending,dissolving,incarnations)=>{if((pending.has(source)||dissolving.has(source))&&!reconfirm&&incarnations.get(source)!==current)throw problem('Review and approve the current group before removing it.',{needsReconfirmation:true,stale:true});if(!current)throw problem('This lamp needs a stable group identity before confirmed removal.',{needsReconfirmation:true,incompatible:true});const ids=pending.get(source)||new Set();for(const target of targets)ids.add(target);pending.set(source,ids);dissolving.add(source);incarnations.set(source,current);});}
   clearSource(source){return this.updateRemovalIntents((pending,dissolving,incarnations)=>{pending.delete(source);dissolving.delete(source);incarnations.delete(source);});}
-  async departMember(source,target,{requireReady=false}={}){
+  async departMember(source,target,{requireReady=false,reviewGuard=null}={}){
     if(this.busy.has(target))throw problem('Wait for this lamp’s current group action.');
     this.busy.add(target);this.emit();
     try{await this.leased(target,false,async context=>{
@@ -369,7 +369,7 @@ export class Groups {
         if(requireReady){this.expect(lamp.raw,2,source);if(lamp.raw.sync.membershipLocked)throw problem('Finish this lamp’s staged update before removing it.');}
         return lamp.configureSync(0,'',incarnation(current.sync.incarnation));
       },next=>next.sync.role===0,'dissolve-follower-unconfirmed');}
-    });}finally{this.busy.delete(target);this.emit();}
+    },null,reviewGuard);}finally{this.busy.delete(target);this.emit();}
   }
   async prune(context,target){
     const raw=await this.fresh(context);this.expect(raw,1,context.id);
@@ -443,20 +443,44 @@ export class Groups {
       }
     }));
   }
-  dissolve(id,{allowLegacy=false,reconfirm=false,expectedIncarnation}={}){
+  dissolve(id,{allowLegacy=false,reconfirm=false,expectedIncarnation,expectedMemberIds,isCurrent,requireExpanded=false}={}){
+    const reviewGuard = () => {
+      if (typeof isCurrent === 'function' && !isCurrent()) {
+        throw problem('This Home or group selection changed. Review it before continuing.', { stale: true, cancelled: true });
+      }
+    };
     return this.action([id],()=>this.leased(id,false,async coordinator=>{
       let raw=await this.fresh(coordinator);
       if(reconfirm&&(!incarnation(expectedIncarnation)||incarnation(raw.sync.incarnation)!==expectedIncarnation))throw problem('The reviewed group changed. Refresh its members before approving removal.',{needsReconfirmation:true,stale:true});
       if(raw.sync.role===0&&(this.pendingRemovals.has(id)||this.dissolving.has(id))){
+        if(expectedIncarnation!==undefined)this.intentFence(id,expectedIncarnation);
         const confirmed=[],pending=[];
         for(const target of this.pendingRemovals.get(id)||[]){
-          try{await this.departMember(id,target);await this.clearPending(id,target);confirmed.push(target);}
+          try {
+            await this.departMember(id, target, { requireReady: requireExpanded, reviewGuard });
+            reviewGuard();
+            await this.clearPending(id, target);
+            confirmed.push(target);
+          }
           catch(error){pending.push({id:target,uncertain:uncertain(error),storageFailed:error?.storageFailed===true,needsReconfirmation:error?.needsReconfirmation===true});}
         }
         if(pending.length)return {id,saved:false,phase:'dissolution-pending',confirmed,pending,coordinatorStopped:true};
         await this.clearSource(id);return {id,saved:true,phase:'dissolved',confirmed,pending:[],coordinatorStopped:true};
       }
       this.expect(raw,1,id);
+      if (expectedIncarnation !== undefined && (!incarnation(expectedIncarnation) || incarnation(raw.sync.incarnation) !== expectedIncarnation)) {
+        throw problem('The reviewed group changed. Review its members before deleting it.', { needsReconfirmation: true, stale: true });
+      }
+      if (expectedMemberIds !== undefined) {
+        const ids = Array.isArray(raw.sync.order) ? raw.sync.order.map(row => row?.id) : [];
+        if (!Array.isArray(expectedMemberIds) || ids.length !== expectedMemberIds.length || ids.some((id, index) => id !== expectedMemberIds[index])) {
+          throw problem('The group membership changed. Review its lamps before deleting it.', { needsReconfirmation: true, stale: true });
+        }
+      }
+      // Only expanded groups reject stopping a coordinator that has just gained a member.
+      if (requireExpanded && (raw.sync.version !== 3 || !raw.sync.dissolutionV1 || !/^(?!0+$)[0-9a-f]{16}$/.test(raw.sync.session || ''))) {
+        throw problem('This group needs firmware and group format support for confirmed deletion.', { incompatible: true });
+      }
       if(raw.sync.membershipLocked)throw problem('Finish this group’s staged update before removing it.');
       if(!raw.sync.dissolutionV1){
         if(!allowLegacy)throw problem('Update this coordinator to support confirmed group removal.',{incompatible:true});
@@ -472,7 +496,7 @@ export class Groups {
       for(const target of targets){
         try{
           // Already independent/moved targets are verified without re-enrollment.
-          await this.departMember(id,target);
+          await this.departMember(id,target,{requireReady:requireExpanded,reviewGuard});
           const pruned=await this.prune(coordinator,target);if(!pruned.supported)throw problem('Coordinator removal contract is unavailable.');
           await this.clearPending(id,target);confirmed.push(target);
         }catch(error){pending.push({id:target,uncertain:uncertain(error),storageFailed:error?.storageFailed===true,needsReconfirmation:error?.needsReconfirmation===true});try{await this.pending(id,target);}catch{/* Initial durable intent is retained. */}}
@@ -481,9 +505,16 @@ export class Groups {
       this.intentFence(id,incarnation(raw.sync.incarnation));
       for(const row of raw.sync.order)if(row.id!==id&&!pending.some(item=>item.id===row.id)){pending.push({id:row.id,uncertain:false,needsReconfirmation:!targets.includes(row.id)});}
       if(pending.length)return {id,saved:false,phase:'dissolution-pending',confirmed,pending,coordinatorStopped:false};
-      await this.mutation(coordinator,membership(raw),lamp=>lamp.configureSync(0,'',incarnation(raw.sync.incarnation)),next=>next.sync.role===0,'dissolve-coordinator-unconfirmed');
+      await this.mutation(coordinator,membership(raw),lamp=>{
+        const { sync } = lamp.raw;
+        if (requireExpanded && (sync.version !== 3 || !sync.dissolutionV1 || sync.membershipLocked ||
+            sync.order?.length !== 1 || sync.order[0]?.id !== id)) {
+          throw problem('The group changed. Review its lamps before finishing removal.', { stale: true });
+        }
+        return lamp.configureSync(0,'',incarnation(raw.sync.incarnation));
+      },next=>next.sync.role===0,'dissolve-coordinator-unconfirmed');
       await this.clearSource(id);return {id,saved:true,phase:'dissolved',confirmed,pending:[],coordinatorStopped:true};
-    }));
+    },null,reviewGuard));
   }
   join(id,leaderId,options) {return this.transfer(id,leaderId,false,options);}
   move(id,leaderId) {return this.transfer(id,leaderId,true);}

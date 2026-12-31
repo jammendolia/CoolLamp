@@ -4,8 +4,7 @@ export function editableName(value, limit) {
     new TextEncoder().encode(name).length <= limit ? name : null;
 }
 
-export function mountInlineName(prefix, { label, limit, save }) {
-  const element = suffix => document.getElementById(prefix + suffix);
+export function mountInlineName(prefix, { label, limit, save }, element = suffix => document.getElementById(prefix + suffix)) {
   const title = element('-title');
   const edit = element('-edit-name');
   const form = element('-name-form');
@@ -43,14 +42,15 @@ export function mountInlineName(prefix, { label, limit, save }) {
     render();
   }
 
-  edit.onclick = () => {
+  function start() {
     if (!target?.editable || active) return;
     active = { target, controller: new AbortController(), saving: false };
     input.value = target.name;
     render();
     input.focus();
     input.select();
-  };
+  }
+  edit.onclick = start;
   cancel.onclick = () => finish(true);
   form.onkeydown = event => {
     if (event.key === 'Escape' && active && !active.saving) {
@@ -94,5 +94,5 @@ export function mountInlineName(prefix, { label, limit, save }) {
     }
   };
 
-  return { update, close: finish };
+  return { update, start, close: finish };
 }

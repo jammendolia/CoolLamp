@@ -45,15 +45,15 @@ button, input, select { min-block-size: 2.75rem; }
 
 .name-heading { display: flex; align-items: center; gap: .375rem; }
 .name-heading h1 { min-inline-size: 0; overflow-wrap: anywhere; }
-:is(.name-pencil, .home-settings-button) { display: inline-grid; flex: 0 0 2.75rem; place-items: center; block-size: 2.75rem; border-radius: .75rem; }
-:is(.name-pencil, .home-settings-button):hover { background: var(--mint); }
+:is(.name-pencil, .home-settings-button, .group-trash) { display: inline-grid; flex: 0 0 2.75rem; place-items: center; block-size: 2.75rem; border-radius: .75rem; }
+:is(.name-pencil, .home-settings-button, .group-trash):hover { background: var(--mint); }
 .inline-name-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .inline-name-form input {
   flex: 1 1 10rem; min-inline-size: 0; inline-size: 100%; border: 1px solid var(--line);
   border-radius: .75rem; background: var(--card); padding: .5rem .75rem; font-size: 1rem;
 }
 .inline-name-form .text-button { padding-inline: .5rem; }
-.page-header .inline-name-error { flex-basis: 100%; margin: 0; color: var(--danger); }
+.inline-name-form .inline-name-error { flex-basis: 100%; margin: 0; color: var(--danger); }
 .inline-name-error:empty { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; }
 
 .primary-button, .secondary-button { border: 1px solid var(--line); border-radius: .875rem; padding: .65rem .9rem; font-weight: 600; }
@@ -71,6 +71,10 @@ button:is(.primary-button, .secondary-button):is(:disabled, [aria-disabled='true
   border-color: var(--disabled-border);
 }
 .group-favorite { display: grid; gap: 1rem; border: 1px solid var(--line); border-radius: 1.25rem; padding: 1rem; background: var(--card); }
+#home-groups { display: grid; gap: .625rem; }
+.home-group-heading h2 { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+.home-group-heading .group-trash { color: var(--danger); }
+:is(#home-group-feedback, .home-group-status):empty { display: none; }
 .home-group-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10rem, 100%), 1fr)); gap: .5rem; }
 .home-shortcuts .home-effect-action { margin-top: .375rem; }
 #home-shared-groups { display: grid; gap: .75rem; margin-top: .75rem; }

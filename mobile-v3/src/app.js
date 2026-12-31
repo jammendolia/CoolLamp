@@ -2,6 +2,8 @@ import { Capacitor, CapacitorHttp, registerPlugin } from '@capacitor/core';
 import { BleClient } from '@capacitor-community/bluetooth-le';
 import { GroupConnection, defaultPassword } from './group-connection.js';
 import { GroupEnrollment } from './group-enrollment.js';
+import { GroupDeletion } from './group-deletion.js';
+import { mountHomeGroups } from './home-groups-view.js';
 import { mountGroupEnrollment } from './group-enrollment-view.js';
 import { DeviceInventory, LampDeviceSetup } from './device-inventory.js';
 import { HomeDirectory } from './home-directory.js';
@@ -69,7 +71,6 @@ let browsingGroupMode = null;
 let groupWheelMode = null;
 let pendingGroupLook = null;
 let groupLookFocus = null;
-let homeGroupsKey = '';
 let groupBack = 'home';
 let groupReady = false;
 let groupAccessNeeded = false;
@@ -146,11 +147,17 @@ const groupNameEditor = mountInlineName('group', { label: 'group', limit: 64, sa
   if ($('group').hidden || !current?.editable || current.key !== target.key) {
     throw Error('This group has changed. Open it again to edit its name.');
   }
-  directory.renameGroup(target.id, target.incarnation, name);
+  renameGroup(target, name);
   groupNameEditor.update(groupNameTarget());
-  devices.refresh();
-  renderHomeGroups();
 } });
+const groupDeletion = new GroupDeletion(CapacitorHttp, { directory, credential, storage: profileStorage });
+const homeGroups = mountHomeGroups({
+  directory, deletion: groupDeletion, scope: groupManagementScope,
+  refresh: refreshEnrollmentDirectory,
+  openGroup: (id, options) => openGroup('home', id, options),
+  rename: renameGroup,
+  onResult: applyGroupDeletion
+});
 const devices = mountDevices({
   inventory, directory, household, setup, updateManager, personalHome, storage: profileStorage,
   control: linkedDeviceControl({ household, inventory, setup, personalHome,
@@ -165,6 +172,7 @@ const devices = mountDevices({
   },
   onPageChange: page => {
     if (page !== 'group') groupNameEditor.close();
+    if (page !== 'home') homeGroups.close();
     maskPasswords();
     watchGroup();
   },
@@ -220,6 +228,7 @@ const peopleAccess = mountPeopleAccess({ client: household, directory, navigatio
   nativePasskeys,
   onScopeChange() {
     groupNameEditor.close();
+    homeGroups.close();
     clearTimeout(groupTimer);
     groupPoll?.controller.abort();
     groupEffectWheel.cancel();
@@ -458,40 +467,41 @@ $('confirm-offline-removal').onclick = () => {
 };
 
 function renderHomeGroups() {
-  const section = $('home-groups');
-  const leaders = directory.rows.filter(row => row.group?.role === 1)
-    .map(row => ({ id: row.id, label: row.groupName || row.name }));
-  const key = JSON.stringify(leaders);
-  if (key === homeGroupsKey) return;
-  homeGroupsKey = key;
-  section.replaceChildren(...leaders.map(leader => {
-    const card = document.createElement('section');
-    const title = document.createElement('h2');
-    const actions = document.createElement('div');
-    const effects = document.createElement('button');
-    const open = document.createElement('button');
-    card.className = 'group-favorite';
-    title.textContent = leader.label;
-    actions.className = 'home-group-actions';
-    effects.className = 'primary-button home-effect-action';
-    effects.type = 'button';
-    effects.textContent = 'Change effect';
-    effects.setAttribute('aria-label', `Change effect for ${leader.label}`);
-    effects.onclick = () => openGroup('home', leader.id, { focusEffects: true });
-    open.className = 'secondary-button';
-    open.type = 'button';
-    open.textContent = 'Open group controls';
-    open.setAttribute('aria-label', `Open group controls for ${title.textContent}`);
-    open.onclick = () => openGroup('home', leader.id);
-    actions.append(effects, open);
-    card.append(title, actions);
-    return card;
-  }));
-  section.hidden = !leaders.length;
+  homeGroups.render();
 }
 
 function canEnrollGroup() {
   return !household || personalHome() || household.view?.viewer.role === 'owner';
+}
+
+function groupManagementScope() {
+  return canEnrollGroup() ? household?.localScope ?? (personalHome() || !household ? 'personal' : null) : null;
+}
+
+function deletionPending(row) {
+  return groupDeletion.pending(groupManagementScope()).some(item => item.id === row.id &&
+    (!row.group?.incarnation || item.incarnation === row.group.incarnation));
+}
+
+function renameGroup(target, name) {
+  directory.renameGroup(target.id, target.incarnation, name);
+  devices.refresh();
+  renderHomeGroups();
+}
+
+function applyGroupDeletion(target, result) {
+  if (result.phase === 'dissolved' && result.coordinatorStopped) {
+    directory.confirmGroupDeleted(target.id, target.incarnation);
+    if (group?.id === target.id && (!group.snapshot || group.snapshot.incarnation === target.incarnation)) {
+      clearTimeout(groupTimer);
+      groupPoll?.controller.abort();
+      groupEffectWheel.cancel();
+      group = selectedGroup = null;
+      connected = groupReady = false;
+    }
+    devices.refresh();
+  }
+  void Promise.allSettled(target.members.map(({ id }) => refreshEnrollmentDirectory(id)));
 }
 
 function enrollmentDestination() {
@@ -522,11 +532,11 @@ function groupNameTarget() {
   const row = group && directory.entry(group.id);
   if (!row) return null;
   const incarnation = row.group?.incarnation;
-  const scope = household?.localScope ?? (personalHome() || !household ? 'personal' : null);
+  const scope = groupManagementScope();
   return {
     id: row.id, incarnation, name: row.groupName || row.name, key: scope + '.' + row.id + '.' + incarnation,
-    editable: Boolean(scope && canEnrollGroup() && row.accessSource === 'personal' && row.group?.role === 1 &&
-      incarnation && (!group.snapshot || group.snapshot.incarnation === incarnation))
+    editable: Boolean(scope && row.accessSource === 'personal' && row.group?.role === 1 &&
+      incarnation && !deletionPending(row) && (!group.snapshot || group.snapshot.incarnation === incarnation))
   };
 }
 
@@ -773,7 +783,7 @@ function focusGroupEffects(focusWheel = false) {
 async function openGroup(back = 'home', id, { focusEffects = false } = {}) {
   if (working || !canEnrollGroup()) return;
   const row = directory.entry(id);
-  if (!row || row.group?.role !== 1) return;
+  if (!row || row.group?.role !== 1 || deletionPending(row)) return;
   if (group?.id !== id) {
     groupPoll?.controller.abort();
     if (group?.pendingOfflineRemoval) pendingRemovalGroups.set(group.id, group);

@@ -327,6 +327,39 @@ test('renaming a verified group persists its label without changing membership a
   assert.equal(directory.entry(leader).groupName, 'Evening lights');
 });
 
+test('a confirmed group deletion persists standalone membership through a late pre-deletion read', async () => {
+  const stale = Promise.withResolvers();
+  let stallLeader = false;
+  const storage = store();
+  const saved = inventory(seeds.slice(0, 2).map(lamp => ({ ...lamp, setupComplete: true })));
+  const options = { inventory: saved, storage, http: { async request({ url }) {
+    const id = url.includes('.222/') ? leader : follower;
+    const old = httpOk(id, { name: saved.get(id).name, sync: membership(id) });
+    if (stallLeader && id === leader) return stale.promise;
+    return old;
+  } } };
+  const directory = new HomeDirectory(options);
+  await directory.refresh();
+  const { incarnation } = directory.entry(leader).group;
+  directory.confirmGroupDeleted(leader, '2'.repeat(32));
+  assert.equal(directory.entry(leader).group.role, 1);
+
+  stallLeader = true;
+  const earlierRead = directory.refresh({ deviceId: leader });
+  await new Promise(setImmediate);
+  directory.confirmGroupDeleted(leader, incarnation);
+  stale.resolve(httpOk(leader, { name: saved.get(leader).name, sync: membership(leader) }));
+  await earlierRead;
+
+  for (const view of [directory, new HomeDirectory(options)]) {
+    assert.equal(view.entry(leader).group.role, 0);
+    assert.deepEqual(view.recoveryInventory().groups, []);
+    assert(view.recoveryInventory().knownMembership.some(item => item.id === leader && item.role === 0));
+    assert.deepEqual(view.rows.map(({ id, name, room }) => ({ id, name, room })),
+      saved.items.map(({ id, name, room }) => ({ id, name, room })));
+  }
+});
+
 test('a verified local name wins over the old linked label for the owner', () => {
   const saved = inventory([{ ...seeds[0], name: 'New lamp name', setupComplete: true }]);
   const directory = new HomeDirectory({ inventory: saved });

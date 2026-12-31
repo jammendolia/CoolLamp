@@ -123,7 +123,42 @@
       <section id="home-account-empty" class="device-panel" hidden><h2>Create your first Home</h2><p class="secondary-copy">A Home keeps its devices, people, Rooms, and groups separate from every other Home.</p><form id="create-home-form"><label for="create-home-name">Home name</label><input id="create-home-name" required maxlength="64" value="My home"><button class="primary-button" type="submit">Create Home</button></form></section>
       <p id="home-saved-view" class="secondary-copy" role="status" hidden>Showing your saved Home. Lights with local access are still available.</p>
       <button id="open-lamp-offers" class="secondary-button devices-entry" type="button" hidden>Lamp invitations</button>
+      <p class="secondary-copy" id="home-group-feedback" role="status"></p>
       <section id="home-groups" aria-label="Group controls" hidden></section>
+      <template id="home-group-card-template">
+        <section class="group-favorite">
+          <div class="name-heading home-group-heading">
+            <h2 data-field="title"></h2>
+            <button class="text-button name-pencil" data-field="edit-name" type="button" aria-label="Edit group name" hidden>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6 3 3M4 20l4-.8L20 7.2a1.5 1.5 0 0 0 0-2.1l-1.1-1.1a1.5 1.5 0 0 0-2.1 0L4.8 16Z"/></svg>
+            </button>
+            <button class="text-button group-trash" data-field="delete" type="button" aria-label="Delete group" aria-haspopup="dialog" hidden>
+              <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 10v6m4-6v6"/></svg>
+            </button>
+          </div>
+          <form class="inline-name-form" data-field="name-form" novalidate hidden>
+            <label class="visually-hidden" data-field="name-label">Group name</label>
+            <input data-field="name-input" type="text" maxlength="64" required enterkeyhint="done">
+            <button class="primary-button" type="submit">Save</button>
+            <button class="text-button" data-field="name-cancel" type="button">Cancel</button>
+            <p class="inline-name-error" data-field="name-error" role="status"></p>
+          </form>
+          <p class="secondary-copy home-group-status" data-field="feedback" role="status"></p>
+          <div class="home-group-actions" data-field="actions">
+            <button class="primary-button home-effect-action" data-field="effect" type="button">Change effect</button>
+            <button class="secondary-button" data-field="open" type="button">Open group controls</button>
+          </div>
+        </section>
+      </template>
+      <dialog id="delete-group-dialog" class="group-removal-dialog device-panel" aria-labelledby="delete-group-title" aria-describedby="delete-group-description">
+        <h2 id="delete-group-title">Delete group?</h2>
+        <p id="delete-group-description">Its lamps will stay in Devices and can be controlled individually.</p>
+        <p class="secondary-copy" id="delete-group-status" role="status"></p>
+        <div class="setup-actions">
+          <button class="secondary-button" id="cancel-delete-group" type="button" autofocus>Cancel</button>
+          <button class="secondary-button group-removal-action" id="confirm-delete-group" type="button" disabled>Delete group</button>
+        </div>
+      </dialog>
       <section id="home-shared-groups" aria-label="Shared Home groups" hidden></section>
       <ul id="home-lamp-shortcuts" class="device-list home-shortcuts" aria-label="Lamp shortcuts" hidden></ul>
       <button class="primary-button devices-entry" id="home-add-first-lamp" type="button" hidden>Add your first lamp</button>

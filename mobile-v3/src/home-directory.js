@@ -323,6 +323,25 @@ export class HomeDirectory {
     this.#recoveryChanged();
   }
 
+  confirmGroupDeleted(id, incarnation) {
+    const row = this.entry(id);
+    if (row?.accessSource !== 'personal' || row.group?.role !== 1 || !incarnation || row.group.incarnation !== incarnation) return;
+    const seen = this.#seen.get(id);
+    // The removal command verified this exact lamp's standalone state. An
+    // older poll may still be in flight with the pre-removal membership.
+    this.#refreshTokens.delete(id);
+    this.#status.delete(id);
+    this.#seen.delete(id);
+    if (this.#seen.size >= 128) this.#seen.delete(this.#seen.keys().next().value);
+    this.#seen.set(id, observation({
+      id, lastSeenAt: this.now(), name: seen?.name || row.name, style: row.style,
+      firmwareVersion: row.firmwareVersion, wifiAddress: seen?.wifiAddress || row.wifiAddress,
+      group: { role: 0, version: row.group.version }
+    }));
+    try { this.storage?.setItem(storageKey, JSON.stringify([...this.#seen.values()])); } catch { /* The confirmed result remains available. */ }
+    this.#recoveryChanged();
+  }
+
   renameGroup(id, incarnation, value) {
     const row = this.entry(id);
     if (row?.group?.role !== 1 || row.group.incarnation !== incarnation) {
