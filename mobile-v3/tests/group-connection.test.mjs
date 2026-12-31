@@ -255,6 +255,17 @@ test('group controls stay routed to group playback as the coordinator goes solo'
   ]);
 });
 
+test('a group can turn off or change an effect it no longer supports', async () => {
+  const f = fixture();
+  Object.assign(f.raw.sync, { paused: true, coordinatorSoloV1: true, session: 'c'.repeat(16),
+    groupPlayback: { mode: 3, power: true, brightness: 55, maxEffect: 2 } });
+  const group = await f.connection.connect();
+  assert.equal(group.effect, 3);
+  assert.deepEqual(group.catalog.map(effect => effect.id), [1, 2]);
+  assert.equal((await f.connection.setPower(false)).power, false);
+  assert.equal((await f.connection.changeEffect(2)).effect, 2);
+});
+
 test('the group never falls back to local playback when a separate group state is missing', async () => {
   const f = fixture();
   Object.assign(f.raw.sync, { paused: true, coordinatorSoloV1: true, session: 'c'.repeat(16) });

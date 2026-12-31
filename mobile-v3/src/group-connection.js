@@ -88,9 +88,9 @@ function readSnapshot(lamp, raw, { id: target, name: label, memberName }) {
   const coordinatorSoloV1 = sync.coordinatorSoloV1 === true;
   const playback = coordinatorSoloV1 ? sync.groupPlayback : raw;
   if (coordinatorSoloV1 && (!isSession(sync.session) || typeof sync.paused !== 'boolean' ||
-      !Number.isInteger(playback?.mode) || playback.mode < 1 || !isBrightness(playback.brightness) ||
+      !Number.isInteger(playback?.mode) || playback.mode < 1 || playback.mode > 255 || !isBrightness(playback.brightness) ||
       typeof playback.power !== 'boolean' || !Number.isInteger(playback.maxEffect) ||
-      playback.maxEffect < playback.mode || playback.maxEffect > 255)) {
+      playback.maxEffect < 1 || playback.maxEffect > 255)) {
     throw new Error('The group did not confirm its playback settings.');
   }
   const catalog = selectableCatalog(lamp.catalog)
