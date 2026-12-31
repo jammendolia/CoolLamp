@@ -11,6 +11,7 @@ import { LampNearbyDiscovery, shareLampRadio } from './nearby-discovery.js';
 import { lampAccessoryAuthorization } from './lamp-accessory-authorization.js';
 import { mountDevices } from './devices-view.js';
 import { mountBrightness } from './brightness-control.js';
+import { mountInlineName } from './inline-name.js';
 import { mountEffectWheel } from './effect-wheel.js';
 import { clearPasswordField, mountPasswordVisibility } from './password-visibility.js';
 import { UpdateTransport } from './update-transport.js';
@@ -89,7 +90,8 @@ const household = householdEndpoint ? new HouseholdServiceClient({
   offlineView: isNative ? new OfflineHouseholdView({ credential, identity: installation, origin: householdEndpoint }) : undefined
 }) : null;
 let accountsRestored = false;
-const personalHome = () => Boolean(!stagingOwner && isNative && household?.live && accountsRestored && !household.token);
+const localLightsAvailable = () => Boolean(!stagingOwner && isNative && household?.live && accountsRestored);
+const personalHome = () => localLightsAvailable() && !household.token;
 const inventory = new DeviceInventory({ storage: household?.live ? null : globalThis.localStorage });
 const directory = new HomeDirectory({
   inventory, seeds: household?.live ? [] : __COOLLAMP_PREVIEW_HOME__, http: CapacitorHttp, credential,
@@ -138,6 +140,17 @@ const updateManager = new UpdateManager({
 const groupEffectWheel = mountEffectWheel($('group-effect-wheel'), id =>
   groupWheelMode === 'across' ? changeScene(id) : changeEffect(id));
 const maskPasswords = mountPasswordVisibility();
+const groupNameEditor = mountInlineName('group', { label: 'group', limit: 64, save(target, name, signal) {
+  signal.throwIfAborted();
+  const current = groupNameTarget();
+  if ($('group').hidden || !current?.editable || current.key !== target.key) {
+    throw Error('This group has changed. Open it again to edit its name.');
+  }
+  directory.renameGroup(target.id, target.incarnation, name);
+  groupNameEditor.update(groupNameTarget());
+  devices.refresh();
+  renderHomeGroups();
+} });
 const devices = mountDevices({
   inventory, directory, household, setup, updateManager, personalHome, storage: profileStorage,
   control: linkedDeviceControl({ household, inventory, setup, personalHome,
@@ -150,7 +163,8 @@ const devices = mountDevices({
     renderHomeGroups();
     checkUpdatesQuietly();
   },
-  onPageChange: () => {
+  onPageChange: page => {
+    if (page !== 'group') groupNameEditor.close();
     maskPasswords();
     watchGroup();
   },
@@ -194,7 +208,7 @@ mountGroupEnrollment({
   openGroup: openEnrolledGroup,
   onDialogChange: watchGroup
 });
-const accountAccess = household && mountAccountAccess({ client: household, navigation: devices, personalHome,
+const accountAccess = household && mountAccountAccess({ client: household, navigation: devices, personalHome, localLightsAvailable,
   nativePasskeys, nativeProviders: nativePasskeys,
   onRestored() {
     accountsRestored = true;
@@ -205,6 +219,7 @@ const accountAccess = household && mountAccountAccess({ client: household, navig
 const peopleAccess = mountPeopleAccess({ client: household, directory, navigation: devices, personalHome,
   nativePasskeys,
   onScopeChange() {
+    groupNameEditor.close();
     clearTimeout(groupTimer);
     groupPoll?.controller.abort();
     groupEffectWheel.cancel();
@@ -503,7 +518,20 @@ async function openEnrolledGroup(id, back) {
   setText($('devices-feedback'), 'The main lamp saved the group. Refresh Devices when the lamp is online.');
 }
 
+function groupNameTarget() {
+  const row = group && directory.entry(group.id);
+  if (!row) return null;
+  const incarnation = row.group?.incarnation;
+  const scope = household?.localScope ?? (personalHome() || !household ? 'personal' : null);
+  return {
+    id: row.id, incarnation, name: row.groupName || row.name, key: scope + '.' + row.id + '.' + incarnation,
+    editable: Boolean(scope && canEnrollGroup() && row.accessSource === 'personal' && row.group?.role === 1 &&
+      incarnation && (!group.snapshot || group.snapshot.incarnation === incarnation))
+  };
+}
+
 function render({ passive = false } = {}) {
+  groupNameEditor.update(groupNameTarget());
   const snapshot = group?.snapshot;
   const followers = (snapshot?.members ?? []).filter(member => member.id !== group?.id);
   const online = followers.filter(member => member.online).length;
@@ -775,7 +803,7 @@ async function openGroup(back = 'home', id, { focusEffects = false } = {}) {
   groupLookFocus = null;
   if (back !== 'group') groupBack = back;
   setText($('back'), groupBack === 'devices' ? '‹ Devices' : '‹ Home');
-  setText($('group-title'), row.groupName || row.name);
+  groupNameEditor.update(groupNameTarget());
   setText($('group-room'), row.room || '');
   $('group-room').hidden = !row.room;
   devices.show('group');

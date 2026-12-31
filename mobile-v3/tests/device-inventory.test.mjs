@@ -57,6 +57,7 @@ function fixture({ setupGrant, extendedCatalog = false, credential, authorizatio
   const groupChanges = [];
   const nameWrites = [];
   const nameWriteAttempts = [];
+  const wifiNameWrites = [];
   const nameStateReads = [];
   const catalogEntryReads = [];
   lamp.bluetoothCatalogAttempts = 0;
@@ -227,10 +228,19 @@ function fixture({ setupGrant, extendedCatalog = false, credential, authorizatio
     if (path === '/api/revision') return ok({ ...deviceState(), target: lamp.lanId });
     if (path === '/api/descriptor') return ok({ ...descriptor(), deviceId: lamp.lanId });
     if (path === '/api/effects') return ok(entries);
-    if (path === '/api/state/current') return ok({ deviceId: lamp.lanId, token: lamp.token, stateView: 1,
+    if (path === '/api/state/current') return ok({ deviceId: lamp.lanId, name: lamp.name, token: lamp.token, stateView: 1,
       hostname: wifi.hostname, mode: lamp.mode, power: lamp.power, brightness: lamp.brightness, catalogVersion: 1, sync: syncStatus(),
       effects: entries.map(item => item.name), colors: entries.map(({ id: slot }) => slot === lamp.mode ? [0, 0, 0, 0] : null),
       effectOptions: entries.map(({ id: slot }) => slot === lamp.mode ? [55, 80, 0, 255, 255, 255] : null) });
+    if (path === '/api/name') {
+      assert.equal(method, 'POST');
+      assert.equal(headers['X-Lamp-Token'], lamp.token);
+      const fields = Object.fromEntries(new URLSearchParams(data));
+      wifiNameWrites.push(fields);
+      if (!lamp.ignoreNameWrite) lamp.name = fields.name;
+      if (lamp.loseNameReply) throw Error('Reply was lost');
+      return ok('Lamp name saved.');
+    }
     if (path === '/api/state/patch') {
       assert.equal(headers['X-Lamp-Token'], lamp.token);
       const receipt = applyLight(Object.fromEntries(new URLSearchParams(data)), 'wifi');
@@ -259,7 +269,7 @@ function fixture({ setupGrant, extendedCatalog = false, credential, authorizatio
   } };
   const inventory = new DeviceInventory({ storage });
   return { inventory, setup: new LampDeviceSetup({ ble, http, inventory, credential, authorization }), storage, data, ble, http, lamp, wifi, writes, connections, disconnections,
-    httpCalls, groupHttp, proof, lightChanges, groupChanges, nameWrites, nameWriteAttempts, nameStateReads, catalogEntryReads,
+    httpCalls, groupHttp, proof, lightChanges, groupChanges, nameWrites, nameWriteAttempts, wifiNameWrites, nameStateReads, catalogEntryReads,
     loseConnection() { disconnect(); } };
 }
 
@@ -935,6 +945,72 @@ test('onboarding keeps a native stale-bond error from the manual protected ident
   assert.deepEqual(f.connections, [accessoryId]);
   assert.deepEqual(f.inventory.items, []);
   assert.deepEqual(f.writes, []);
+});
+
+test('renames a Wi-Fi-only lamp and saves the verified name without changing its setup', async () => {
+  const f = fixture();
+  const original = f.inventory.saveVerified({
+    id, name, room: 'Studio', style: 'treble-clef', firmwareVersion: '1.15.19',
+    accessoryId: null, setupComplete: true, wifiAddress: '192.168.80.51', factoryWifiAccess: true
+  }, id);
+  const chosen = '🛋'.repeat(12);
+  for (const invalid of ['', 'Bad\nName', '🛋'.repeat(13), '\ud800']) {
+    await assert.rejects(f.setup.rename({ id, name: invalid }), /48 UTF-8 bytes/);
+  }
+  assert.deepEqual(f.httpCalls, []);
+  const renamed = await f.setup.rename({ id, name: '  ' + chosen + '  ' });
+  assert.deepEqual(renamed, { ...original, name: chosen });
+  assert.deepEqual(new DeviceInventory({ storage: f.storage }).get(id), renamed);
+  assert.equal(f.lamp.name, chosen);
+  assert.deepEqual(f.wifiNameWrites, [{ name: chosen }]);
+  assert.deepEqual(f.connections, []);
+  await f.setup.rename({ id, name: chosen });
+  assert.deepEqual(f.wifiNameWrites, [{ name: chosen }]);
+});
+
+test('renames a saved Bluetooth lamp without starting setup or reopening pairing', async () => {
+  const f = fixture({ currentState: true });
+  await f.setup.pair({ candidate });
+  const { device: original } = await f.setup.finish({ name, room: 'Studio' });
+  await f.setup.disconnect();
+  const authorization = {
+    reconnect: async device => device,
+    choose: () => assert.fail('Renaming a saved lamp must not start a new pairing'),
+    radioReady() {}
+  };
+  const reopened = new LampDeviceSetup({ ble: f.ble, http: f.http, inventory: f.inventory, authorization });
+  const renamed = await reopened.rename({ id, name: 'Reading Lamp' });
+  assert.deepEqual(renamed, { ...original, name: 'Reading Lamp' });
+  assert.deepEqual(f.nameWrites, [{ name: 'Reading Lamp' }]);
+  assert.deepEqual(f.nameStateReads, ['view=current', 'view=current']);
+  assert.deepEqual(f.httpCalls, []);
+});
+
+test('rename verifies a LAN lamp before writing and reconciles a lost reply without Bluetooth replay', async () => {
+  const f = fixture();
+  const original = f.inventory.saveVerified({
+    id, name, room: '', accessoryId, setupComplete: true, wifiAddress: '192.168.80.51', factoryWifiAccess: true
+  }, id);
+  f.lamp.lanId = otherId;
+  f.lamp.id = otherId;
+  await assert.rejects(f.setup.rename({ id, name: 'Reading Lamp' }));
+  assert.deepEqual(f.wifiNameWrites, []);
+  assert.deepEqual(f.nameWrites, []);
+  assert.equal(f.inventory.get(id), original);
+
+  f.lamp.id = id;
+  f.lamp.lanId = id;
+  f.lamp.loseNameReply = true;
+  assert.equal((await f.setup.rename({ id, name: 'Reading Lamp' })).name, 'Reading Lamp');
+  assert.deepEqual(f.wifiNameWrites, [{ name: 'Reading Lamp' }]);
+  assert.deepEqual(f.nameWrites, []);
+  const successful = f.inventory.get(id);
+
+  f.lamp.ignoreNameWrite = true;
+  await assert.rejects(f.setup.rename({ id, name: 'Different Lamp' }), { uncertain: true });
+  assert.deepEqual(f.wifiNameWrites, [{ name: 'Reading Lamp' }, { name: 'Different Lamp' }]);
+  assert.deepEqual(f.nameWrites, []);
+  assert.equal(f.inventory.get(id), successful);
 });
 
 test('scans, joins, and stores a lamp name and room independently from the Wi-Fi password', async () => {

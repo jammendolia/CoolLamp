@@ -224,7 +224,7 @@ export class HomeDirectory {
       const groupName = group?.role === 1 && savedGroup?.incarnation === group.incarnation ? savedGroup?.name : '';
       return [Object.freeze({
         id, kind: shared?.kind || 'lamp',
-        name: (recovered ? customName || recovered.name : shared?.name) || customName || observedName || label(record?.name) || seed?.name || legacy?.name || 'CoolLamp',
+        name: customName || recovered?.name || shared?.name || observedName || label(record?.name) || seed?.name || legacy?.name || 'CoolLamp',
         room: recovered ? this.#rooms.get(id) ?? (record ? label(record.room) || recovered.room : recovered.room) :
           shared?.room ?? this.#rooms.get(id) ?? (record ? label(record.room) : seed?.room ?? legacy?.room ?? ''),
         style: shared?.style || (seen?.style === 'unspecified' ? null : seen?.style) || record?.style || recovered?.style || seed?.style || legacy?.style || 'generic',
@@ -287,11 +287,11 @@ export class HomeDirectory {
     }));
     const seen = this.#seen;
     const groups = rows.flatMap(row => {
-      const leader = seen.get(row.id)?.group;
+      const leader = row.group;
       if (leader?.role !== 1 || !leader.incarnation) return [];
       return [{ leaderId: row.id, incarnation: leader.incarnation, name: row.groupName,
         memberIds: rows.filter(member => {
-          const state = seen.get(member.id)?.group;
+          const state = member.group;
           return state?.role === 2 && state.leader === row.id && state.incarnation === leader.incarnation;
         }).map(member => member.id) }];
     });
@@ -322,16 +322,32 @@ export class HomeDirectory {
     this.#recoveryChanged();
   }
 
-  setGroupName(id, incarnation, value) {
+  renameGroup(id, incarnation, value) {
+    const row = this.entry(id);
+    if (row?.group?.role !== 1 || row.group.incarnation !== incarnation) {
+      throw Error('This group has changed. Open it again to edit its name.');
+    }
+    if (!this.setGroupName(id, incarnation, value, { requireStorage: true })) {
+      throw Error('Couldn’t save the group name.');
+    }
+  }
+
+  setGroupName(id, incarnation, value, { requireStorage = false } = {}) {
     const name = label(value);
-    if (this.entry(id)?.accessSource !== 'personal' || typeof incarnation !== 'string' || !incarnationId.test(incarnation) || !name) return;
+    if (this.entry(id)?.accessSource !== 'personal' || typeof incarnation !== 'string' || !incarnationId.test(incarnation) || !name) return false;
     const groups = new Map(this.#groupNames);
     groups.delete(id);
     if (groups.size >= 128) groups.delete(groups.keys().next().value);
     groups.set(id, { name, incarnation });
+    try {
+      if (requireStorage && !this.storage) return false;
+      this.storage?.setItem(groupNameKey, JSON.stringify(Object.fromEntries(groups)));
+    } catch {
+      if (requireStorage) return false;
+    }
     this.#groupNames = groups;
-    try { this.storage?.setItem(groupNameKey, JSON.stringify(Object.fromEntries(groups))); } catch { /* Keep the name for this session. */ }
     this.#recoveryChanged();
+    return true;
   }
 
   async #probe(row, address, signal, discovered = false) {

@@ -1,3 +1,4 @@
+import { householdSignOutFeedback } from './household-sign-out.js';
 import { lampAccessView } from './lamp-access-view.js';
 import { mountConfirmHomeAccess } from './confirm-home-access.js';
 
@@ -277,14 +278,8 @@ export function mountPeopleAccess({ client, directory, navigation, personalHome 
   $('open-lamp-offers').onclick = () => $('open-people-access').click();
   $('people-settings').onclick = () => navigation.show('settings');
   $('people-sign-out').onclick = () => action('Signing out…', async () => {
-    let message;
-    try {
-      const { confirmed } = await client.signOut();
-      message = confirmed ? 'Signed out.' : 'Signed out on this phone. Server sign-out is unconfirmed. Sign in and check Signed-in sessions under People & access.';
-    } catch {
-      message = 'Could not confirm that the saved sign-in was cleared. Check your sessions before leaving this phone.';
-    }
-    if (!client.state.signedIn) onSignedOut?.(message);
+    const message = await householdSignOutFeedback(client);
+    if (!client.state.signedIn && !client.token) onSignedOut?.(message);
   }, '');
   deleteButton.onclick = () => {
     const account = client.session?.account;

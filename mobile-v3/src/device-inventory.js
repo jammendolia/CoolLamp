@@ -1086,13 +1086,20 @@ export class LampDeviceSetup {
     }, signal);
   }
 
-  async #saveSetupName(id, name, guard) {
-    const path = this.#bluetooth.control?.capabilities.includes('current-state-v1') ? '/api/state/current' : '/api/state';
+  #bluetoothControlLink(guard) {
+    return {
+      statePath: this.#bluetooth.control?.capabilities.includes('current-state-v1') ? '/api/state/current' : '/api/state',
+      guard,
+      request: (path, data, beforeWrite) => this.#bluetooth.request(path, data, undefined, beforeWrite, guard)
+    };
+  }
+
+  async #saveLampName(id, name, { statePath, guard, request }, unconfirmedMessage) {
     const read = async () => {
-      const response = await this.#bluetooth.request(path, undefined, undefined, undefined, guard);
+      const response = await request(statePath);
       guard();
       let state;
-      try { state = JSON.parse(response); }
+      try { state = readJson(response); }
       catch (error) {
         throw Error('Couldn’t verify the lamp’s current name. Try again.', { cause: error });
       }
@@ -1103,14 +1110,14 @@ export class LampDeviceSetup {
 
     const previousName = await read();
     if (previousName === name) return;
-    // A BLE display-name write avoids changing the lamp’s router name.
+    // Submit only the display name. Network naming and application are separate settings.
     for (const retryDelay of [350, 900, 1800, null]) {
-      try { await this.#bluetooth.request('/api/name', { name }, undefined, guard, guard); }
+      try { await request('/api/name', { name }, guard); }
       catch (error) {
         guard();
         if (retryDelay !== null && isConfirmedPreexecutionRefusal(error)) {
           // The resource guard answered before executing. Recheck identity and
-          // the name before a bounded retry on the same Bluetooth connection.
+          // the name before a bounded retry on the same connection.
           await new Promise(resolve => setTimeout(resolve, retryDelay));
           guard();
           const observedName = await read();
@@ -1121,9 +1128,38 @@ export class LampDeviceSetup {
         if (error.confirmed && !error.uncertain && error.status !== 507) throw error;
         // A lost reply can follow a successful write. Reconcile by reading.
       }
-      if (await read() !== name) throw Error('Couldn’t confirm the lamp’s name. Try Continue again to check it.');
-      return;
+      try {
+        if (await read() === name) return;
+      } catch (error) {
+        guard();
+        throw Object.assign(Error(unconfirmedMessage, { cause: error }), { uncertain: true });
+      }
+      throw Object.assign(Error(unconfirmedMessage), { uncertain: true });
     }
+  }
+
+  rename({ id, name, signal }) {
+    return this.#run(async () => {
+      const chosenName = cleanLabel(name, 48);
+      if (!chosenName || /\p{Surrogate}/u.test(chosenName)) {
+        throw Error('Enter a lamp name of 1 to 48 UTF-8 bytes.');
+      }
+      const device = this.#saved(id);
+      if (!device.setupComplete) throw Error('Finish setting up the lamp before renaming it.');
+      return this.#withControl(device, signal, async link => {
+        const guard = () => {
+          link.guard();
+          if (this.#inventory.get(id) !== link.device) throw Error('The saved lamp changed. Open it and try again.');
+        };
+        guard();
+        await this.#saveLampName(id, chosenName, { ...link, guard },
+          'Couldn’t confirm the lamp’s name. Try saving again to check it.');
+        guard();
+        const renamed = this.#inventory.saveVerified({ ...link.device, name: chosenName }, id);
+        if (this.#selected?.id === id) this.#selected = renamed;
+        return renamed;
+      });
+    }, signal);
   }
 
   finish({ id = this.#selected?.id, name, room = '', signal }) {
@@ -1133,7 +1169,10 @@ export class LampDeviceSetup {
       if (!chosenName || chosenRoom === null) throw Error('Enter a lamp name and use no more than 48 bytes for each name.');
       const device = await this.#ensureBluetooth(this.#saved(id), signal);
       const guard = this.#guard(device.id, signal);
-      if (device.name !== chosenName) await this.#saveSetupName(device.id, chosenName, guard);
+      if (device.name !== chosenName) {
+        await this.#saveLampName(device.id, chosenName, this.#bluetoothControlLink(guard),
+          'Couldn’t confirm the lamp’s name. Try Continue again to check it.');
+      }
       let style = device.style;
       // Fetch the optional model after saving so its larger response does
       // not compete for the lamp's memory during the name write.
@@ -1278,6 +1317,7 @@ export class LampDeviceSetup {
           };
           try {
             return await operation({ device, route: 'wifi', guard, catalog: wifi.catalog,
+              statePath: wifi.currentStateRead || wifi.raw?.stateView === 1 ? '/api/state/current' : '/api/state',
               read: () => readOverWifi(() => this.#wifiState(device, signal, password)),
               request: (path, data, beforeWrite) => data === undefined ?
                 readOverWifi(() => wifi.request(path, undefined, undefined, null, guard)) :
@@ -1295,9 +1335,9 @@ export class LampDeviceSetup {
         throw error;
       });
       const check = this.#guard(active.id, signal);
-      return await operation({ device: active, route: 'bluetooth', guard: check, read: () => this.#bluetooth.readLight(active.id, check),
-        checkEffect: mode => this.#bluetooth.checkEffect(mode, check),
-        request: (path, data, beforeWrite) => this.#bluetooth.request(path, data, undefined, beforeWrite, check) });
+      return await operation({ device: active, route: 'bluetooth', ...this.#bluetoothControlLink(check),
+        read: () => this.#bluetooth.readLight(active.id, check),
+        checkEffect: mode => this.#bluetooth.checkEffect(mode, check) });
     } finally { await wifi?.disconnect(); }
   }
 

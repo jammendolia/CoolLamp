@@ -17,7 +17,7 @@ const store = () => ({
   values: new Map(), getItem(key) { return this.values.get(key); }, setItem(key, value) { this.values.set(key, value); }
 });
 const httpOk = (deviceId, properties) => ({ status: 200, data: { deviceId, ...properties } });
-const inventory = (items = []) => ({ items, wasForgotten: () => false });
+const inventory = (items = []) => ({ items, get: id => items.find(item => item.id === id), wasForgotten: () => false });
 
 test('a targeted recovery supersedes only its own row in a concurrent directory refresh', async () => {
   const slowRead = Promise.withResolvers();
@@ -304,4 +304,35 @@ test('an abandoned read cannot publish its late response', async () => {
   await assert.rejects(pending, { name: 'AbortError' });
   assert.equal(home.entry(follower).status, 'checking');
   assert.equal(home.entry(follower).lastSeenAt, null);
+});
+
+test('renaming a verified group persists its label without changing membership and backs up the new name', async () => {
+  const storage = store();
+  const opts = { inventory: inventory(seeds.slice(0, 2).map(lamp => ({ ...lamp, setupComplete: true }))),
+    storage, http: { request: async ({ url }) => {
+      const id = url.includes('.222/') ? leader : follower;
+      return httpOk(id, { name: 'Verified lamp', sync: membership(id) });
+    } } };
+  const directory = new HomeDirectory(opts);
+  await directory.refresh();
+  const before = directory.entry(leader).group;
+  assert.throws(() => directory.renameGroup(leader, '2'.repeat(32), 'Wrong group'), /changed/);
+  directory.renameGroup(leader, before.incarnation, 'Evening lights');
+  assert.equal(new HomeDirectory(opts).entry(leader).groupName, 'Evening lights');
+  assert.deepEqual(directory.entry(leader).group, before);
+  assert.deepEqual(directory.recoveryInventory().groups, [{ leaderId: leader, incarnation: before.incarnation,
+    name: 'Evening lights', memberIds: [follower] }]);
+  storage.setItem = () => { throw Error('full'); };
+  assert.throws(() => directory.renameGroup(leader, before.incarnation, 'Won’t save'), /save/);
+  assert.equal(directory.entry(leader).groupName, 'Evening lights');
+});
+
+test('a verified local name wins over the old linked label for the owner', () => {
+  const saved = inventory([{ ...seeds[0], name: 'New lamp name', setupComplete: true }]);
+  const directory = new HomeDirectory({ inventory: saved });
+  const linked = [{ id: leader, name: 'Old linked name' }];
+  directory.setSharedDevices(linked);
+  assert.equal(directory.entry(leader).name, 'New lamp name');
+  directory.setSharedDevices(linked, { hidePersonal: true });
+  assert.equal(directory.entry(leader).name, 'Old linked name');
 });

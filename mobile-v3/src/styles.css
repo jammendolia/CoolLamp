@@ -32,6 +32,30 @@ button, input, select { min-block-size: 2.75rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .page-header { margin-bottom: 1.5rem; }
 .page-header p { margin: .5rem 0 .4rem; color: var(--muted); font-size: .875rem; }
+.home-header { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .5rem .75rem; }
+.home-heading { min-inline-size: 0; }
+.home-heading select { max-inline-size: 100%; }
+.home-header-actions { margin-inline-start: auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .25rem .625rem; }
+.home-account-entry { display: inline-flex; align-items: center; justify-content: center; gap: .3rem; padding: .35rem .65rem; font-size: .875rem; }
+.home-account-entry svg { flex: none; }
+.home-account-entry[aria-haspopup="dialog"] { border-color: var(--accent); }
+:is(#home-account-dialog-name, #home-account-dialog-email) { overflow-wrap: anywhere; }
+#home-account-dialog-feedback:empty { margin: 0; }
+#home-account-dialog .dialog-actions { margin-block-start: .5rem; }
+
+.name-heading { display: flex; align-items: center; gap: .375rem; }
+.name-heading h1 { min-inline-size: 0; overflow-wrap: anywhere; }
+.name-pencil { display: inline-grid; flex: 0 0 2.75rem; place-items: center; block-size: 2.75rem; border-radius: .75rem; }
+.name-pencil:hover { background: var(--mint); }
+.inline-name-form { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.inline-name-form input {
+  flex: 1 1 10rem; min-inline-size: 0; inline-size: 100%; border: 1px solid var(--line);
+  border-radius: .75rem; background: var(--card); padding: .5rem .75rem; font-size: 1rem;
+}
+.inline-name-form .text-button { padding-inline: .5rem; }
+.page-header .inline-name-error { flex-basis: 100%; margin: 0; color: var(--danger); }
+.inline-name-error:empty { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; }
+
 .primary-button, .secondary-button { border: 1px solid var(--line); border-radius: .875rem; padding: .65rem .9rem; font-weight: 600; }
 .primary-button { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .secondary-button { background: var(--card); }

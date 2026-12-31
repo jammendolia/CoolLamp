@@ -1,10 +1,14 @@
 import { clearPasswordField, maskPasswordField } from './password-visibility.js';
+import { householdSignOutFeedback } from './household-sign-out.js';
 
 const $ = id => document.getElementById(id);
 const text = (id, value) => { $(id).textContent = value || ''; };
 export function mountAccountAccess({ client, navigation, providerAuthorization, nativePasskeys, nativeProviders,
-  personalHome = () => false, onRestored, signupTestProvider, signupTestLabel, nativeApple = false } = {}) {
-  let busy = false, resetChallenge = '';
+  personalHome = () => false, localLightsAvailable = personalHome, onRestored, signupTestProvider, signupTestLabel, nativeApple = false } = {}) {
+  let busy = false, resetChallenge = '', restoreFailed = false;
+  let shownHomeToken = '', homeSignOutToken = '';
+  const homeAccountEntry = $('home-account-entry');
+  const homeAccountDialog = $('home-account-dialog');
   let activePanel, verification, providerRegistrationId = '';
   let passkeysEnabled = false;
   let enabledProviders = [];
@@ -86,11 +90,38 @@ export function mountAccountAccess({ client, navigation, providerAuthorization, 
     for (const control of providerLinks.querySelectorAll('button')) control.disabled = value;
     for (const { prefix } of emailVerificationEntries) $(`${prefix}-verify-email`).disabled = value;
     text('account-feedback', message);
+    renderHomeAccount();
+  }
+
+  function closeHomeAccount() {
+    if (homeAccountDialog?.open) homeAccountDialog.close();
+    shownHomeToken = '';
+  }
+
+  function renderHomeAccount() {
+    if (!homeAccountEntry || !homeAccountDialog) return;
+    const { signedIn, cachedView } = client.state;
+    const account = client.session?.account;
+    homeAccountEntry.hidden = !signedIn && !personalHome();
+    homeAccountEntry.disabled = busy || Boolean(homeSignOutToken);
+    text('home-account-entry-label', signedIn ? (cachedView ? 'Saved sign-in' : 'Signed in') : 'Sign in');
+    if (signedIn) homeAccountEntry.setAttribute('aria-haspopup', 'dialog');
+    else homeAccountEntry.removeAttribute('aria-haspopup');
+    if (homeAccountDialog.open && ((signedIn && shownHomeToken !== client.token) || (!signedIn && !homeSignOutToken))) {
+      closeHomeAccount();
+    }
+    text('home-account-dialog-name', signedIn ? account?.displayName || 'Saved sign-in' : '');
+    text('home-account-dialog-email', signedIn ? account?.email : '');
+    $('home-account-dialog-sign-out').disabled = busy || !signedIn || Boolean(homeSignOutToken);
+    $('home-account-dialog-close').disabled = Boolean(homeSignOutToken);
   }
 
   function renderHomes() {
     $('settings-sign-in').hidden = !personalHome();
-    $('account-back-to-lights').hidden = !personalHome();
+    const backToLights = $('account-back-to-lights');
+    const signOutForLights = needsLocalSignOut();
+    backToLights.hidden = !personalHome() && !signOutForLights;
+    text('account-back-to-lights', signOutForLights ? 'Sign out to use local lights' : '‹ Your lights');
     $('check-home-change').hidden = !client.pendingChange;
     if (!client.state.signedIn) {
       text('home-change-feedback', ''); text('settings-change-feedback', '');
@@ -114,21 +145,74 @@ export function mountAccountAccess({ client, navigation, providerAuthorization, 
     for (const control of providerLinks.querySelectorAll('[data-provider]')) {
       control.hidden = !enabledProviders.includes(control.dataset.provider);
     }
+    renderHomeAccount();
     text('settings-account', client.session?.account ? `${client.session.account.displayName} · ${client.session.account.email}` : '');
   }
 
-  $('settings-sign-in').onclick = () => {
+  function openSignIn() {
+    if (busy || homeSignOutToken) return;
+    text('home-change-feedback', '');
     showPanel('account-sign-in');
     navigation.show('account-access');
-  };
+  }
+
+  const needsLocalSignOut = () => restoreFailed && Boolean(client.token) && !client.state.signedIn && localLightsAvailable();
+
+  async function signOutToLights(token, feedback) {
+    homeSignOutToken = token;
+    renderHomeAccount();
+    $('account-back-to-lights').disabled = true;
+    text(feedback, 'Signing out…');
+    const message = await householdSignOutFeedback(client);
+    homeSignOutToken = '';
+    $('account-back-to-lights').disabled = busy;
+    renderHomeAccount();
+    if (client.token && client.token !== token) return;
+    if (client.token || client.state.signedIn) {
+      text(feedback, message);
+      return;
+    }
+    restoreFailed = false;
+    closeHomeAccount();
+    showSignedOut(message, { returnToLights: true });
+  }
+
+  $('settings-sign-in').onclick = openSignIn;
+  if (homeAccountEntry && homeAccountDialog) {
+    homeAccountEntry.onclick = () => {
+      if (busy || homeSignOutToken || homeAccountEntry.hidden) return;
+      if (!client.state.signedIn) return openSignIn();
+      if (!client.token || homeAccountDialog.open) return;
+      shownHomeToken = client.token;
+      text('home-account-dialog-feedback', '');
+      homeAccountDialog.showModal();
+    };
+    $('home-account-dialog-close').onclick = () => {
+      if (!homeSignOutToken) closeHomeAccount();
+    };
+    homeAccountDialog.oncancel = event => {
+      if (homeSignOutToken) event.preventDefault();
+    };
+    homeAccountDialog.onclose = () => {
+      if (!homeAccountDialog.open) shownHomeToken = '';
+    };
+    $('home-account-dialog-sign-out').onclick = async () => {
+      const token = shownHomeToken;
+      if (busy || homeSignOutToken || !homeAccountDialog.open || !client.state.signedIn || !token || token !== client.token) return;
+      await signOutToLights(token, 'home-account-dialog-feedback');
+    };
+  }
   $('account-back-to-lights').onclick = () => {
+    if (busy || homeSignOutToken) return;
+    if (needsLocalSignOut()) return signOutToLights(client.token, 'account-feedback');
+    if (!personalHome()) return;
     clearSecrets();
     clearProviderRegistration();
     navigation.show('home');
   };
 
   async function action(message, operation, success) {
-    if (busy) return;
+    if (busy || homeSignOutToken) return;
     setBusy(true, message);
     try {
       await operation(); renderHomes(); text('account-feedback', success ?? '');
@@ -350,7 +434,7 @@ export function mountAccountAccess({ client, navigation, providerAuthorization, 
       openedSavedHome = true;
       navigation.show('home');
     }
-    if (wasSignedIn && !client.state.signedIn) {
+    if (wasSignedIn && !client.state.signedIn && !homeSignOutToken) {
       clearSecrets(); showPanel('account-sign-in'); navigation.show('account-access');
       text('account-feedback', 'Sign in again to continue.');
     }
@@ -372,12 +456,20 @@ export function mountAccountAccess({ client, navigation, providerAuthorization, 
       showProviderOptions();
     }
   });
-  $('home-restoring').hidden = false;
-  void client.restore().then(() => {
+  let savedSessionRead = false;
+  function sessionRead() {
+    if (savedSessionRead) return;
+    savedSessionRead = true;
     onRestored?.();
+  }
+  $('home-restoring').hidden = false;
+  void client.restore({ onSessionRead: sessionRead }).then(() => {
+    sessionRead();
     renderHomes();
     if (!openedSavedHome) navigation.show(client.state.signedIn || personalHome() ? 'home' : 'account-access');
   }).catch(error => {
+    restoreFailed = true;
+    renderHomes();
     if (client.state.signedIn) {
       if (!openedSavedHome) navigation.show('home');
       text('home-change-feedback', error.message);
@@ -386,8 +478,13 @@ export function mountAccountAccess({ client, navigation, providerAuthorization, 
       text('account-feedback', error.message);
     }
   }).finally(() => { $('home-restoring').hidden = true; });
-  return { showSignedOut(message) {
-    clearSecrets(); renderHomes(); showPanel('account-sign-in'); navigation.show('account-access');
-    text('account-feedback', message);
-  } };
+  function showSignedOut(message, { returnToLights = false } = {}) {
+    clearSecrets();
+    renderHomes();
+    showPanel('account-sign-in');
+    const local = returnToLights && personalHome();
+    navigation.show(local ? 'home' : 'account-access');
+    text(local ? 'home-change-feedback' : 'account-feedback', message);
+  }
+  return { showSignedOut };
 }

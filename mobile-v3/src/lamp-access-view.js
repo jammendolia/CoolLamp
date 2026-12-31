@@ -74,9 +74,14 @@ export function lampAccessView({ client, button, action }) {
       for (const offer of memberOffers()) {
         if (offer.state === 'held') {
           add(offer.lampName, 'Accept invitation', () => action(`Accepting ${offer.lampName}…`, async () => {
+            const scope = memberScope();
+            if (!scope) return { verified: false };
             await client.acceptLampOffer(offer.deliveryId);
-            try { return { verified: await sharing.receive({ durableOnly: true, deliveryId: offer.deliveryId }) }; }
-            catch { return { verified: false }; }
+            if (scope !== memberScope()) return { verified: false };
+            try {
+              const received = await sharing.receive({ durableOnly: true, deliveryId: offer.deliveryId });
+              return { verified: Boolean(received && scope === memberScope() && client.device(offer.deviceId)?.grantPhone) };
+            } catch { return { verified: false }; }
           }, result => result.verified ? `${offer.lampName} is ready to control.` :
             'Invitation accepted. CoolLamp will connect when it can reach the lamp.'));
         } else add(`${offer.lampName} · Waiting to connect`);

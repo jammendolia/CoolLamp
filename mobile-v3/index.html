@@ -93,7 +93,26 @@
     </section>
 
     <section id="home" aria-labelledby="home-title" hidden>
-      <header class="page-header"><div class="section-heading"><div><h1 id="home-title" tabindex="-1">Your lights</h1><select id="home-selector" aria-label="Selected Home" hidden></select></div><button class="text-button" id="open-settings" type="button">Settings</button></div></header>
+      <header class="page-header home-header">
+        <div class="home-heading"><h1 id="home-title" tabindex="-1">Your lights</h1><select id="home-selector" aria-label="Selected Home" hidden></select></div>
+        <div class="home-header-actions">
+          <button class="secondary-button home-account-entry" id="home-account-entry" type="button" hidden>
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="3.25"/><path d="M5.5 20v-1.25a6.5 6.5 0 0 1 13 0V20"/></svg>
+            <span id="home-account-entry-label">Sign in</span>
+          </button>
+          <button class="text-button" id="open-settings" type="button">Settings</button>
+        </div>
+      </header>
+      <dialog id="home-account-dialog" class="device-room-dialog device-panel" aria-labelledby="home-account-dialog-title">
+        <h2 id="home-account-dialog-title">Account</h2>
+        <p id="home-account-dialog-name"></p>
+        <p class="secondary-copy" id="home-account-dialog-email"></p>
+        <p class="secondary-copy" id="home-account-dialog-feedback" role="status"></p>
+        <div class="dialog-actions">
+          <button id="home-account-dialog-sign-out" class="secondary-button" type="button">Sign out</button>
+          <button id="home-account-dialog-close" class="text-button" type="button" autofocus>Close</button>
+        </div>
+      </dialog>
       <p class="secondary-copy" id="home-change-feedback" role="status"></p>
       <button type="button" id="check-home-change" class="secondary-button" hidden>Check pending change</button>
       <section id="home-account-empty" class="device-panel" hidden><h2>Create your first Home</h2><p class="secondary-copy">A Home keeps its devices, people, Rooms, and groups separate from every other Home.</p><form id="create-home-form"><label for="create-home-name">Home name</label><input id="create-home-name" required maxlength="64" value="My home"><button class="primary-button" type="submit">Create Home</button></form></section>
@@ -336,7 +355,21 @@
     </section>
 
     <section id="device-detail" hidden aria-labelledby="device-detail-title">
-      <header class="page-header"><button class="text-button" id="detail-devices" type="button">‹ Devices</button><h1 id="device-detail-title" tabindex="-1">Lamp</h1><p id="detail-room"></p></header>
+      <header class="page-header">
+        <button class="text-button" id="detail-devices" type="button">‹ Devices</button>
+        <div class="name-heading">
+          <h1 id="device-detail-title" tabindex="-1">Lamp</h1>
+          <button id="device-detail-edit-name" class="text-button name-pencil" type="button" aria-label="Edit lamp name" aria-controls="device-detail-name-form" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6 3 3M4 20l4-.8L20 7.2a1.5 1.5 0 0 0 0-2.1l-1.1-1.1a1.5 1.5 0 0 0-2.1 0L4.8 16Z"/></svg></button>
+        </div>
+        <form id="device-detail-name-form" class="inline-name-form" novalidate hidden>
+          <label class="visually-hidden" for="device-detail-name-input">Lamp name</label>
+          <input id="device-detail-name-input" type="text" maxlength="48" required enterkeyhint="done" aria-describedby="device-detail-name-error">
+          <button class="primary-button" type="submit">Save</button>
+          <button id="device-detail-name-cancel" class="text-button" type="button">Cancel</button>
+          <p id="device-detail-name-error" class="inline-name-error" role="status"></p>
+        </form>
+        <p id="detail-room"></p>
+      </header>
       <div class="device-panel device-detail-panel">
         <div id="detail-device-art" class="device-detail-art" aria-hidden="true"></div>
         <h2 id="detail-effect">Checking lamp…</h2>
@@ -397,7 +430,21 @@
     </section>
 
     <section id="group" hidden aria-labelledby="group-title">
-      <header class="page-header"><button class="text-button" id="back" type="button">‹ Home</button><p id="group-room" hidden></p><h1 id="group-title" tabindex="-1">Group</h1></header>
+      <header class="page-header">
+        <button class="text-button" id="back" type="button">‹ Home</button>
+        <p id="group-room" hidden></p>
+        <div class="name-heading">
+          <h1 id="group-title" tabindex="-1">Group</h1>
+          <button id="group-edit-name" class="text-button name-pencil" type="button" aria-label="Edit group name" aria-controls="group-name-form" hidden><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6 3 3M4 20l4-.8L20 7.2a1.5 1.5 0 0 0 0-2.1l-1.1-1.1a1.5 1.5 0 0 0-2.1 0L4.8 16Z"/></svg></button>
+        </div>
+        <form id="group-name-form" class="inline-name-form" novalidate hidden>
+          <label class="visually-hidden" for="group-name-input">Group name</label>
+          <input id="group-name-input" type="text" maxlength="64" required enterkeyhint="done" aria-describedby="group-name-error">
+          <button class="primary-button" type="submit">Save</button>
+          <button id="group-name-cancel" class="text-button" type="button">Cancel</button>
+          <p id="group-name-error" class="inline-name-error" role="status"></p>
+        </form>
+      </header>
       <section class="group-light" aria-labelledby="effects-title">
         <div class="section-heading"><h2 id="effects-title">Group controls</h2><button class="text-button" id="group-power" type="button" aria-disabled="true">Group power</button></div>
         <div class="group-state"><p id="connection-state" role="status"></p><p id="confirmed-state"></p></div>

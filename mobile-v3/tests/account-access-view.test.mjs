@@ -11,6 +11,9 @@ test('first launch waits for account restore and has local and account navigatio
   assert.match(html, /<section id="account-access"/);
   assert.match(html, /<section id="home"[^>]*hidden/);
   assert.match(html, /id="settings-sign-in"/);
+  assert.match(html, /id="home-account-entry"[^>]*hidden/);
+  assert.match(html, /<dialog id="home-account-dialog"/);
+  assert.match(html, /id="home-account-dialog-sign-out"/);
   assert.match(html, /id="account-back-to-lights"/);
   assert.match(html, /id="account-register-password"[^>]*autocomplete="new-password"[^>]*minlength="15"/);
   assert.match(html, /id="account-verification-code"[^>]*autocomplete="one-time-code"/);
@@ -21,7 +24,7 @@ test('first launch waits for account restore and has local and account navigatio
 
 test('account navigation restores a session, lands on Home, and keeps explicit Home creation and switching', async () => {
   const source = await readFile(new URL('src/account-access-view.js', root), 'utf8');
-  assert.match(source, /client\.restore\(\)/);
+  assert.match(source, /client\.restore\(\{ onSessionRead: sessionRead \}\)/);
   assert.match(source, /navigation\.show\(client\.state\.signedIn \|\| personalHome\(\) \? 'home' : 'account-access'\)/);
   assert.match(source, /client\.createHome/);
   assert.match(source, /create-additional-home-form/);
@@ -41,7 +44,11 @@ function mountFixture(t, client, options = {}, ids) {
   const field = id => {
     if (ids && !ids.has(id)) return null;
     if (!nodes.has(id)) nodes.set(id, {
-      dataset: {}, value: '', readOnly: false,
+      dataset: {}, value: '', readOnly: false, open: false, attributes: new Map(),
+      setAttribute(name, value) { this.attributes.set(name, value); },
+      removeAttribute(name) { this.attributes.delete(name); },
+      showModal() { assert.equal(this.open, false); this.open = true; },
+      close() { this.open = false; this.onclose?.(); },
       replaceChildren() {},
       querySelector: selector => field(id + '-' + selector),
       querySelectorAll: selector => id === 'account-provider-actions' && selector === '[data-provider]' ? [signIn] : []
@@ -236,4 +243,175 @@ test('Facebook staging profile can add a passkey and sign in again in that same 
   assert.equal(pages.at(-1), 'home');
   assert.equal(client.session, session);
   assert.equal(unlock.hidden, true);
+});
+
+function homeAccountClient({ signedIn = true, cachedView = false } = {}) {
+  const listeners = new Set();
+  const state = {
+    live: true,
+    staging: false,
+    token: signedIn ? 'existing-token' : '',
+    session: signedIn && !cachedView ? { account: { displayName: 'Test account', email: 'lamp@example.org' } } : null,
+    state: { signedIn, cachedView },
+    restore: async () => {},
+    subscribe(listener) { listeners.add(listener); },
+    publish() { for (const listener of listeners) listener(); },
+    clearLocal() {
+      this.token = '';
+      this.session = null;
+      this.state = { signedIn: false, cachedView: false };
+      this.publish();
+    }
+  };
+  return state;
+}
+
+test('the signed-out Home opens the regular sign-in panel directly', async t => {
+  const client = homeAccountClient({ signedIn: false });
+  const { field, pages } = mountFixture(t, client, { personalHome: () => true });
+  await Promise.resolve();
+  const entry = field('home-account-entry');
+  assert.equal(entry.hidden, false);
+  assert.equal(field('home-account-entry-label').textContent, 'Sign in');
+  assert.equal(entry.attributes.has('aria-haspopup'), false);
+  entry.onclick();
+  assert.equal(pages.at(-1), 'account-access');
+  assert.equal(field('account-sign-in').hidden, false);
+  assert.equal(field('home-account-dialog').open, false);
+});
+
+test('the account dialog signs out once, guards dismissal in flight, and returns to local lights', async t => {
+  const client = homeAccountClient();
+  const outcome = Promise.withResolvers();
+  let signOuts = 0;
+  client.signOut = async () => {
+    signOuts++;
+    client.clearLocal();
+    return outcome.promise;
+  };
+  const { field, pages } = mountFixture(t, client, { personalHome: () => !client.token });
+  await Promise.resolve();
+  client.publish();
+  const entry = field('home-account-entry');
+  const dialog = field('home-account-dialog');
+  const submit = field('home-account-dialog-sign-out');
+  assert.equal(field('home-account-entry-label').textContent, 'Signed in');
+  assert.equal(entry.attributes.get('aria-haspopup'), 'dialog');
+  entry.onclick();
+  assert.equal(dialog.open, true);
+  assert.equal(field('home-account-dialog-name').textContent, 'Test account');
+  assert.equal(field('home-account-dialog-email').textContent, 'lamp@example.org');
+  const pending = submit.onclick();
+  assert.equal(dialog.open, true);
+  assert.equal(field('home-account-dialog-close').disabled, true);
+  assert.equal(submit.disabled, true);
+  await submit.onclick();
+  field('home-account-dialog-close').onclick();
+  let prevented = false;
+  dialog.oncancel({ preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(signOuts, 1);
+  assert.deepEqual(pages, ['home']);
+  outcome.resolve({ confirmed: true });
+  await pending;
+  assert.equal(dialog.open, false);
+  assert.equal(pages.at(-1), 'home');
+  assert.equal(field('home-change-feedback').textContent, 'Signed out.');
+  assert.equal(field('home-account-entry-label').textContent, 'Sign in');
+});
+
+test('a cached sign-in can be cleared without inventing account details, with unconfirmed remote feedback', async t => {
+  const client = homeAccountClient({ cachedView: true });
+  client.signOut = async () => {
+    client.clearLocal();
+    return { confirmed: false };
+  };
+  const { field, pages } = mountFixture(t, client);
+  await Promise.resolve();
+  client.publish();
+  assert.equal(field('home-account-entry-label').textContent, 'Saved sign-in');
+  field('home-account-entry').onclick();
+  assert.equal(field('home-account-dialog-name').textContent, 'Saved sign-in');
+  assert.equal(field('home-account-dialog-email').textContent, '');
+  await field('home-account-dialog-sign-out').onclick();
+  assert.equal(field('home-account-dialog').open, false);
+  assert.equal(field('home-account-entry').hidden, true);
+  assert.equal(pages.at(-1), 'account-access');
+  assert.match(field('account-feedback').textContent, /Signed out on this phone\. Server sign-out is unconfirmed\./);
+});
+
+test('a late Home sign-out does not redirect a newer sign-in', async t => {
+  const client = homeAccountClient();
+  const outcome = Promise.withResolvers();
+  client.signOut = async () => {
+    client.clearLocal();
+    return outcome.promise;
+  };
+  const { field, pages } = mountFixture(t, client, { personalHome: () => !client.token });
+  await Promise.resolve();
+  client.publish();
+  field('home-account-entry').onclick();
+  const pending = field('home-account-dialog-sign-out').onclick();
+  client.token = 'new-sign-in';
+  client.session = { account: { displayName: 'Another account', email: 'another@example.org' } };
+  client.state = { signedIn: true, cachedView: false };
+  client.publish();
+  outcome.resolve({ confirmed: false });
+  await pending;
+  assert.equal(field('home-account-dialog').open, false);
+  assert.deepEqual(pages, ['home']);
+  assert.equal(field('home-change-feedback').textContent, '');
+  field('home-account-entry').onclick();
+  assert.equal(field('home-account-dialog-name').textContent, 'Another account');
+});
+
+
+test('a network failure refreshing a saved Home does not strand offline sign-out at sign-in', async t => {
+  const client = homeAccountClient({ cachedView: true });
+  let localReady = false;
+  client.restore = async ({ onSessionRead }) => {
+    onSessionRead();
+    client.publish();
+    throw Error('The household service could not be reached.');
+  };
+  client.signOut = async () => {
+    client.clearLocal();
+    return { confirmed: false };
+  };
+  const { field, pages } = mountFixture(t, client, {
+    onRestored: () => { localReady = true; },
+    personalHome: () => localReady && !client.token
+  });
+  await new Promise(setImmediate);
+  assert.equal(pages.at(-1), 'home');
+  field('home-account-entry').onclick();
+  await field('home-account-dialog-sign-out').onclick();
+  assert.equal(pages.at(-1), 'home');
+  assert.equal(field('home-account-entry-label').textContent, 'Sign in');
+  assert.match(field('home-change-feedback').textContent, /Signed out on this phone/);
+});
+
+test('offline restore without a cached Home offers a direct exit to local lights', async t => {
+  const client = homeAccountClient({ signedIn: false });
+  client.token = 'stored-token';
+  client.restore = async ({ onSessionRead }) => {
+    onSessionRead();
+    throw Error('The household service could not be reached.');
+  };
+  client.signOut = async () => {
+    client.clearLocal();
+    return { confirmed: false };
+  };
+  const { field, pages } = mountFixture(t, client, {
+    localLightsAvailable: () => true,
+    personalHome: () => !client.token
+  });
+  await new Promise(setImmediate);
+  const back = field('account-back-to-lights');
+  assert.equal(pages.at(-1), 'account-access');
+  assert.equal(back.hidden, false);
+  assert.equal(back.textContent, 'Sign out to use local lights');
+  await back.onclick();
+  assert.equal(pages.at(-1), 'home');
+  assert.equal(field('home-account-entry-label').textContent, 'Sign in');
 });

@@ -1,4 +1,5 @@
 import { mountBrightness } from './brightness-control.js';
+import { mountInlineName } from './inline-name.js';
 import { retryRecoveredWifiRead } from './home-recovery.js';
 import { lampPlaybackView } from './playback-controls.js';
 import { createLampPreviewArt, setLampPreviewArt } from './lamp-preview-art.js';
@@ -139,6 +140,8 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
   });
   const effectWheel = mountEffectWheel($('detail-effect-wheel'), changeDetailEffect);
   $('detail-effects-title').tabIndex = -1;
+  const deviceName = mountInlineName('device-detail', { label: 'lamp', limit: 48, save: saveDeviceName });
+
 
   const foreground = () => document.visibilityState !== 'hidden';
   const localOwner = () => !sharedOnly && (!household || personalHome() || household.view?.viewer.role === 'owner');
@@ -147,6 +150,39 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
   const canAnnounce = () => canSetup() && isNative && pairingMode === 'scan' && foreground() && (page === 'home' || page === 'devices');
   const canFind = () => canSetup() && isNative && pairingMode === 'scan' && foreground() && page === 'add-device' && setupStep === 'find-device';
   const canDiscover = () => canAnnounce() || canFind();
+
+  function deviceNameTarget(device) {
+    const saved = inventory.get(device.id);
+    const scope = household?.localScope ?? (personalHome() || !household ? 'personal' : null);
+    return {
+      id: device.id, key: scope + '.' + device.id, name: saved?.name || device.name,
+      editable: Boolean(isNative && scope && localOwner() && saved?.setupComplete &&
+        (saved.accessoryId || saved.wifiAddress) && setup.rename)
+    };
+  }
+
+  async function saveDeviceName(target, name, signal) {
+    if (work) throw Error('Wait for the lamp to finish, then try again.');
+    const current = () => {
+      signal.throwIfAborted();
+      const row = lampRow(target.id);
+      const selected = row && deviceNameTarget(row);
+      if (page !== 'device-detail' || shownId !== target.id || !selected?.editable || selected.key !== target.key) {
+        throw Error('The selected lamp changed.');
+      }
+    };
+    current();
+    await run(async workSignal => {
+      const active = AbortSignal.any([signal, workSignal]);
+      const saved = await setup.rename({ id: target.id, name, signal: active });
+      active.throwIfAborted();
+      current();
+      detail = { ...detail, device: { ...detail.device, ...saved } };
+      text('detail-feedback', '');
+      renderCollections();
+      renderDetail();
+    }, null);
+  }
 
   function lampRow(id) {
     return directory.rows.find(device => device.id === id) ?? inventory.get(id);
@@ -405,6 +441,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     }
     if (next !== 'devices' && $('device-room-dialog').open) $('device-room-dialog').close();
     if (next !== 'device-detail') {
+      deviceName.close();
       reconnecting = false;
       catalogRead?.abort();
       effectWheel.cancel();
@@ -473,7 +510,11 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     setBusy(true);
     const signal = work.signal;
     try { await operation(signal); }
-    catch (error) { if (!signal.aborted) text(errorId, bluetoothMessage(error)); }
+    catch (error) {
+      if (signal.aborted) return;
+      if (errorId === null) throw error;
+      text(errorId, bluetoothMessage(error));
+    }
     finally { work = null; setBusy(false); watchDetailPreview(); }
   }
 
@@ -1046,7 +1087,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     const current = catalog.find(effect => effect.id === state?.mode);
     const observed = lampRow(device.id)?.preview;
     const observedName = observed?.state?.mode === state?.mode ? observed?.effect : undefined;
-    text('device-detail-title', device.name);
+    deviceName.update(deviceNameTarget(device));
     text('detail-room', device.room);
     renderDetailArtwork(current);
     const appearance = waitingForAccess ? 'Waiting for access' : !state ? 'Lamp unavailable' : !state.power ? 'Light off' :
@@ -1758,6 +1799,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
       () => usePairingMode('picker'));
   }
   return { show, openDetail, updateGroup, refresh, wifiPathChanged, cancelLocalWork() {
+    deviceName.close();
     work?.abort();
     effectWheel.cancel();
     stopDetailPreviewRead();

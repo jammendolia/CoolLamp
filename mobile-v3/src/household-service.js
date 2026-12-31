@@ -137,11 +137,13 @@ export class HouseholdServiceClient {
     await Promise.all([this.setView(null), this.sessions.write('')]);
   }
 
-  async restore() {
+  async restore({ onSessionRead } = {}) {
     const version = ++this.refreshVersion;
     const token = await this.sessions.read();
-    if (!token || version !== this.refreshVersion) return this.state;
-    this.token = token;
+    if (version !== this.refreshVersion) return this.state;
+    this.token = token || '';
+    onSessionRead?.();
+    if (!token) return this.state;
     const saved = await this.offlineView?.read().catch(() => null);
     if (version !== this.refreshVersion || token !== this.token) return this.state;
     if (saved) {
