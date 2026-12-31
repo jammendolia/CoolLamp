@@ -154,6 +154,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
   const nearby = new Map();
   const dismissed = new Set();
   const pairingRows = new Map();
+  const deviceCards = new Map();
   const brightness = mountBrightness('detail-brightness', level => {
     if (!detail?.state || detailNeedsCheck || reconnecting || previewStale || work || detail.state.brightness === level) return;
     const id = shownId;
@@ -161,7 +162,8 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
   });
   const effectWheel = mountEffectWheel($('detail-effect-wheel'), changeDetailEffect);
   $('detail-effects-title').tabIndex = -1;
-  const deviceName = mountInlineName('device-detail', { label: 'lamp', limit: 48, save: saveDeviceName });
+  const deviceName = mountInlineName('device-detail', { label: 'lamp', limit: 48,
+    save: (target, name, signal) => saveDeviceName('device-detail', target, name, signal) });
   const detailRoomAction = $('detail-edit-room');
   prepareRoomAction(detailRoomAction);
   detailRoomAction.onclick = () => editRoom(shownId);
@@ -176,36 +178,52 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
   const canFind = () => canSetup() && isNative && pairingMode === 'scan' && foreground() && page === 'add-device' && setupStep === 'find-device';
   const canDiscover = () => canAnnounce() || canFind();
 
-  function deviceNameTarget(device) {
+  function deviceNameTarget(device, fromList = false) {
     const saved = inventory.get(device.id);
     const scope = localScope();
+    const eligible = fromList ? device.accessSource === 'personal' && device.setupComplete
+      : saved?.setupComplete && (saved.accessoryId || saved.wifiAddress);
     return {
-      id: device.id, key: scope + '.' + device.id, name: saved?.name || device.name,
-      editable: Boolean(isNative && scope && localOwner() && saved?.setupComplete &&
-        (saved.accessoryId || saved.wifiAddress) && setup.rename)
+      id: device.id, key: scope + '.' + device.id, name: fromList ? device.name : saved?.name || device.name,
+      editable: Boolean(isNative && scope && localOwner() && eligible && setup.rename)
     };
   }
 
-  async function saveDeviceName(target, name, signal) {
+  async function saveDeviceName(origin, target, name, signal) {
     if (work) throw Error('Wait for the lamp to finish, then try again.');
+    const fromList = origin === 'devices';
     const current = () => {
       signal.throwIfAborted();
-      const row = lampRow(target.id);
-      const selected = row && deviceNameTarget(row);
-      if (page !== 'device-detail' || shownId !== target.id || !selected?.editable || selected.key !== target.key) {
+      const row = fromList ? directory.entry(target.id) : lampRow(target.id);
+      const selected = row && deviceNameTarget(row, fromList);
+      if (page !== origin || (!fromList && shownId !== target.id) ||
+          !selected?.editable || selected.key !== target.key) {
         throw Error('The selected lamp changed.');
       }
+      return row;
     };
-    current();
+    const row = current();
     await run(async workSignal => {
       const active = AbortSignal.any([signal, workSignal]);
+      const record = inventory.get(target.id);
+      if (fromList && !record?.accessoryId && !record?.wifiAddress) {
+        if (row.recoveryPending) throw Error('Wait for this lamp to reconnect before saving its name.');
+        try { await readPersonalLamp(target.id, row, active); }
+        catch (error) {
+          if (error.needsPassword) throw Error('Open this lamp to enter its password, then try saving its name again.');
+          throw error;
+        }
+        current();
+      }
       const saved = await setup.rename({ id: target.id, name, signal: active });
       active.throwIfAborted();
       current();
-      detail = { ...detail, device: { ...detail.device, ...saved } };
-      text('detail-feedback', '');
       renderCollections();
-      renderDetail();
+      if (origin === 'device-detail') {
+        detail = { ...detail, device: { ...detail.device, ...saved } };
+        text('detail-feedback', '');
+        renderDetail();
+      }
     }, null);
   }
 
@@ -224,38 +242,87 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     return leader?.groupName || (leader?.name ? `${leader.name} group` : '');
   }
 
-  function renderDeviceRows(id, rows, back) {
-    const list = $(id);
+  function createDeviceCard(id, style) {
+    const node = $('device-card-template').content.firstElementChild.cloneNode(true);
+    const fields = Object.fromEntries([...node.querySelectorAll('[data-field]')].map(el => [el.dataset.field, el]));
+    const prefix = 'device-card-' + id;
+    node.dataset.deviceId = id;
+    for (const name of ['name-form', 'name-input', 'name-error']) fields[name].id = prefix + '-' + name;
+    fields['name-label'].htmlFor = fields['name-input'].id;
+    fields['name-input'].setAttribute('aria-describedby', fields['name-error'].id);
+    fields['edit-name'].setAttribute('aria-controls', fields['name-form'].id);
+    fields.art.append(createLampPreviewArt(style));
+    fields.open.onclick = () => openDetail(id);
+    prepareRoomAction(fields.room);
+    fields.room.onclick = () => editRoom(id);
+    const editor = mountInlineName(prefix, { label: 'lamp', limit: 48,
+      save: (target, name, signal) => saveDeviceName('devices', target, name, signal)
+    }, suffix => fields[suffix.slice(1)]);
+    return { node, fields, editor, style };
+  }
+
+  function renderDeviceCards(rows) {
+    const list = $('device-list');
+    const obsolete = new Set(deviceCards.keys());
+    const focused = list.contains(document.activeElement) ? document.activeElement : null;
+    for (const [index, device] of rows.entries()) {
+      const { id, name, nameTarget, style, room, groupLabel, presence, canEditRoom, preview } = device;
+      let card = deviceCards.get(id);
+      if (!card) {
+        card = createDeviceCard(id, style);
+        deviceCards.set(id, card);
+      }
+      const { node, fields, editor } = card;
+      if (card.style !== style) {
+        fields.art.replaceChildren(createLampPreviewArt(style));
+        card.style = style;
+      }
+      editor.update(nameTarget);
+      fields['edit-name'].setAttribute('aria-label', 'Edit lamp name for ' + name);
+      fields.open.setAttribute('aria-label', 'Open ' + name);
+      const summary = [canEditRoom ? '' : room || 'No room set', groupLabel].filter(Boolean).join(' · ');
+      if (fields.summary.textContent !== summary) fields.summary.textContent = summary;
+      if (fields.presence.textContent !== presence) fields.presence.textContent = presence;
+      fields.presence.dataset.presence = presence === 'Online' ? 'online' : 'unknown';
+      fields.room.hidden = !canEditRoom;
+      if (canEditRoom) updateRoomAction(fields.room, device);
+      if (list.children[index] !== node) list.insertBefore(node, list.children[index] ?? null);
+      setLampPreviewArt(fields.art.firstElementChild, preview ?? {});
+      obsolete.delete(id);
+    }
+    for (const id of obsolete) {
+      const card = deviceCards.get(id);
+      card.editor.close();
+      card.node.remove();
+      deviceCards.delete(id);
+    }
+    if (focused?.isConnected && document.activeElement !== focused && !focused.closest('[hidden]')) {
+      focused.focus({ preventScroll: true });
+    }
+  }
+
+  function renderHomeLampShortcuts(rows) {
+    const list = $('home-lamp-shortcuts');
+    list.hidden = !rows.length;
     const existing = new Map([...list.children].map(row => [row.dataset.deviceId, row]));
     for (const [index, device] of rows.entries()) {
       const current = existing.get(device.id);
-      const { preview, ...layout } = device;
+      const { preview, id, name, room, groupLabel, style, presence } = device;
+      const layout = [name, room, groupLabel, style, presence];
       const signature = JSON.stringify(layout);
       let row = current;
       if (current?.dataset.signature !== signature) {
-        const hasRoomAction = back === 'devices' && device.canEditRoom;
-        const subtitle = [hasRoomAction ? '' : device.room || 'No room set', device.groupLabel].filter(Boolean).join(' · ');
-        row = listButton(device.name, subtitle, createLampPreviewArt(device.style), () => openDetail(device.id, back), '›', device.presence);
-        row.dataset.deviceId = device.id;
+        const subtitle = [room || 'No room set', groupLabel].filter(Boolean).join(' · ');
+        row = listButton(name, subtitle, createLampPreviewArt(style), () => openDetail(id, 'home'), '›', presence);
+        row.dataset.deviceId = id;
         row.dataset.signature = signature;
-        if (back === 'home') {
-          const changeEffect = document.createElement('button');
-          changeEffect.type = 'button';
-          changeEffect.className = 'secondary-button home-effect-action';
-          changeEffect.textContent = 'Change effect';
-          changeEffect.setAttribute('aria-label', `Change effect for ${device.name}`);
-          changeEffect.onclick = () => openDetail(device.id, back, null, { focusEffects: true });
-          row.append(changeEffect);
-        }
-        if (hasRoomAction) {
-          row.className = 'device-row-with-room';
-          const room = document.createElement('button');
-          room.type = 'button';
-          prepareRoomAction(room);
-          updateRoomAction(room, device);
-          room.onclick = () => editRoom(device.id);
-          row.append(room);
-        }
+        const changeEffect = document.createElement('button');
+        changeEffect.type = 'button';
+        changeEffect.className = 'secondary-button home-effect-action';
+        changeEffect.textContent = 'Change effect';
+        changeEffect.setAttribute('aria-label', `Change effect for ${name}`);
+        changeEffect.onclick = () => openDetail(id, 'home', null, { focusEffects: true });
+        row.append(changeEffect);
         if (current) {
           const focused = [...current.children].indexOf(document.activeElement);
           current.replaceWith(row);
@@ -287,7 +354,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
         online: 'Online', offline: 'Offline', 'needs-access': 'Check access', unknown: 'Check connection'
       }[device.status] ?? 'Checking connection');
       const groupSummary = [belonging, playback].filter(Boolean).join(' · ');
-      return { id: device.id, name: device.name, style: device.style, room: device.room, groupLabel: groupSummary, presence,
+      return { id: device.id, name: device.name, nameTarget: deviceNameTarget(device, true), style: device.style, room: device.room, groupLabel: groupSummary, presence,
         canEditRoom: canEditRoom(device), preview: device.setupComplete ? device.preview : null };
     }).sort((first, second) => first.name.localeCompare(second.name) || first.id.localeCompare(second.id));
     $('devices-empty').hidden = devices.length > 0;
@@ -295,11 +362,10 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
       ? 'Set up a lamp to see and manage it here.'
       : 'No devices are available in this Home on this phone.';
     renderHomeSetup();
-    renderDeviceRows('device-list', devices, 'devices');
+    renderDeviceCards(devices);
     const shortcutIds = new Set(rows.filter(visibleHomeLampShortcut).map(device => device.id));
     const shortcuts = devices.filter(device => shortcutIds.has(device.id));
-    $('home-lamp-shortcuts').hidden = !shortcuts.length;
-    renderDeviceRows('home-lamp-shortcuts', shortcuts, 'home');
+    renderHomeLampShortcuts(shortcuts);
   }
 
   function updateGroup(snapshot, { connected = true, leaderId, offlineRemoval } = {}) {
@@ -465,6 +531,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
       rememberSetupFirmware(null);
     }
     if (changed && $('device-room-dialog').open) $('device-room-dialog').close();
+    if (changed && page === 'devices') for (const card of deviceCards.values()) card.editor.close();
     if (next !== 'device-detail') {
       deviceName.close();
       reconnecting = false;
@@ -1203,9 +1270,13 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
   }
 
   async function readDetail(signal) {
-    const saved = inventory.get(shownId);
     const row = lampRow(shownId);
     if (household?.hasDevice(shownId) || row?.recoveryPending) return control.read(shownId, { signal });
+    return readPersonalLamp(shownId, row, signal);
+  }
+
+  async function readPersonalLamp(id, row, signal) {
+    const saved = inventory.get(id);
     const address = row?.wifiAddress || row?.reconnectAddress;
     const savedBluetoothHint = !saved?.accessoryId && row?.legacyAccessoryId;
     const rememberBluetooth = () => setup.rememberBluetooth({
@@ -1473,8 +1544,8 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
     if (page === 'device-detail' && shownId === target.id && !detailRoomAction.hidden) {
       detailRoomAction.focus({ preventScroll: true });
     } else if (page === 'devices') {
-      const row = [...$('device-list').children].find(child => child.dataset.deviceId === target.id);
-      (row?.querySelector('.device-room-action') ?? row?.firstElementChild)?.focus({ preventScroll: true });
+      const fields = deviceCards.get(target.id)?.fields;
+      if (fields) (fields.room.hidden ? fields.open : fields.room).focus({ preventScroll: true });
     }
   };
   $('device-room-form').onsubmit = event => {
@@ -1850,6 +1921,7 @@ export function mountDevices({ inventory, setup, household, personalHome = () =>
   return { show, openDetail, updateGroup, refresh, wifiPathChanged, cancelLocalWork() {
     if ($('device-room-dialog').open) $('device-room-dialog').close();
     deviceName.close();
+    for (const card of deviceCards.values()) card.editor.close();
     work?.abort();
     effectWheel.cancel();
     stopDetailPreviewRead();

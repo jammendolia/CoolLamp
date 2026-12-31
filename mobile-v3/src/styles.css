@@ -165,9 +165,13 @@ button:is(.primary-button, .secondary-button):is(:disabled, [aria-disabled='true
 .device-presence { display: block; margin-top: .2rem; color: var(--ink); font-size: .875rem; font-weight: 600; }
 .device-presence[data-presence='online'] { color: var(--accent); }
 .device-row-action { color: var(--accent); font-size: .875rem; font-weight: 600; white-space: nowrap; }
-.device-row-with-room { border: 1px solid var(--line); border-radius: .875rem; background: var(--card); }
-.device-row-with-room .device-row { border: 0; background: transparent; padding-block-end: .25rem; }
-.device-row-with-room .device-room-action { display: flex; inline-size: calc(100% - 5rem); margin-inline-start: 4.25rem; }
+.device-card { position: relative; }
+.device-card .name-heading { gap: .125rem; }
+.device-card .name-pencil { margin-block: -.375rem; }
+.device-card :is(.name-pencil, .inline-name-form, .device-room-action) { position: relative; z-index: 1; }
+.device-card .inline-name-form { margin-block-end: .375rem; }
+.device-card-open { min-inline-size: 1.25rem; padding: 0; }
+.device-card-open::before { content: ''; position: absolute; inset: 0; border-radius: .875rem; }
 .device-room-action { display: inline-flex; align-items: center; gap: .45rem; min-block-size: 2.75rem; max-inline-size: 100%; padding: .375rem .25rem; font-size: .875rem; text-align: start; }
 .device-room-action span { min-inline-size: 0; overflow-wrap: anywhere; }
 .device-room-action svg { flex: none; inline-size: 1rem; block-size: 1rem; }

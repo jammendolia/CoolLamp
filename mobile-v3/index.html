@@ -281,6 +281,30 @@
       </header>
       <div id="devices-empty" class="device-panel"><h2>No devices added yet</h2><p class="secondary-copy">Set up a lamp to see and manage it here.</p></div>
       <ul id="device-list" class="device-list" aria-label="Home devices"></ul>
+      <template id="device-card-template">
+        <li class="device-row device-card">
+          <div class="device-card-art" data-field="art" aria-hidden="true"></div>
+          <div class="device-card-copy">
+            <div class="name-heading">
+              <strong data-field="title"></strong>
+              <button class="text-button name-pencil" data-field="edit-name" type="button" aria-label="Edit lamp name" hidden>
+                <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6 3 3M4 20l4-.8L20 7.2a1.5 1.5 0 0 0 0-2.1l-1.1-1.1a1.5 1.5 0 0 0-2.1 0L4.8 16Z"/></svg>
+              </button>
+            </div>
+            <form class="inline-name-form" data-field="name-form" novalidate hidden>
+              <label class="visually-hidden" data-field="name-label">Lamp name</label>
+              <input data-field="name-input" type="text" maxlength="48" required enterkeyhint="done">
+              <button class="primary-button" type="submit">Save</button>
+              <button class="text-button" data-field="name-cancel" type="button">Cancel</button>
+              <p class="inline-name-error" data-field="name-error" role="status"></p>
+            </form>
+            <span class="secondary-copy" data-field="summary"></span>
+            <span class="device-presence" data-field="presence"></span>
+            <button data-field="room" type="button" hidden></button>
+          </div>
+          <button class="device-row-action device-card-open" data-field="open" type="button"><span aria-hidden="true">›</span></button>
+        </li>
+      </template>
       <button class="secondary-button devices-entry" id="devices-open-updates" type="button">Updates <span aria-hidden="true">›</span></button>
       <p id="devices-feedback" class="secondary-copy devices-feedback" role="status"></p>
     </section>
