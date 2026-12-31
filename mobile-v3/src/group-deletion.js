@@ -1,6 +1,7 @@
 import { Groups, removalIntents } from '../../mobile/src/groups.js';
 import { lampAddress } from '../../mobile/src/lamps.js';
 import { WifiTransport } from '../../mobile/src/wifi.js';
+import { discoveryAddresses } from './home-directory.js';
 
 const lampId = /^[0-9a-f]{12}$/;
 const groupId = /^(?!0+$)[0-9a-f]{32}$/;
@@ -28,6 +29,18 @@ function groupRoster(sync, id) {
   return ids;
 }
 
+function requireActiveGroup(sync, id, incarnation) {
+  if (sync?.role !== 1 || sync.leader !== id || sync.incarnation !== incarnation) {
+    throw Error('The lamp no longer reports this group. Refresh before trying again.');
+  }
+}
+
+function peerName(value) {
+  if (typeof value !== 'string' || /[\u0000-\u001f\u007f]/.test(value)) return '';
+  const name = value.trim();
+  return new TextEncoder().encode(name).length <= 48 ? name : '';
+}
+
 function checkDeletionReadiness(raw, name) {
   if (raw.firmware?.phase === 1) {
     throw Object.assign(Error(name + ' is checking for updates.'), { recheck: true });
@@ -48,8 +61,14 @@ export class GroupDeletion {
   #reviewed = new WeakMap();
   #busy = false;
 
-  constructor(http, { directory, credential, storage = globalThis.localStorage, factoryPassword = 'coollamp' } = {}) {
-    Object.assign(this, { http, directory, credential, storage, factoryPassword });
+  constructor(http, { directory, credential, storage = globalThis.localStorage, factoryPassword = 'coollamp',
+    discover, canRecoverMember, saveMember } = {}) {
+    Object.assign(this, { http, directory, credential, storage, factoryPassword, discover, canRecoverMember, saveMember });
+  }
+
+  #memberCanBeRecovered(id) {
+    return typeof this.discover === 'function' && typeof this.saveMember === 'function' &&
+      typeof this.canRecoverMember === 'function' && !this.directory.entry(id) && this.canRecoverMember(id) === true;
   }
 
   #load(scope) {
@@ -119,20 +138,79 @@ export class GroupDeletion {
       const raw = lease.lamp.raw;
       const sync = raw.sync;
       const stopped = sync?.role === 0 && retained?.dissolve === true;
-      if (!stopped && (sync?.role !== 1 || sync.leader !== id || sync.incarnation !== incarnation)) {
-        throw Error('The lamp no longer reports this group. Refresh before trying again.');
-      }
       const row = this.directory.entry(id);
-      if (!stopped) checkDeletionReadiness(raw, row.name);
+      if (!stopped) {
+        requireActiveGroup(sync, id, incarnation);
+        checkDeletionReadiness(raw, row.name);
+      }
       const roster = stopped ? [] : groupRoster(sync, id);
+      const peers = Array.isArray(sync?.peers) ? sync.peers.slice(0, 8) : [];
       const members = [...new Set([id, ...roster, ...(retained?.targets ?? [])])].map(memberId => Object.freeze({
-        id: memberId, name: this.directory.entry(memberId)?.name || memberId
+        id: memberId, name: this.directory.entry(memberId)?.name || peerName(peers.find(peer => peer?.id === memberId)?.name) || memberId
       }));
+      const missingMembers = members.filter(member => member.id !== id && roster.includes(member.id) &&
+        this.#memberCanBeRecovered(member.id));
       const reviewed = Object.freeze({ id, scope, incarnation, name: row.groupName || row.name,
-        members: Object.freeze(members), pending: retained?.dissolve === true });
+        members: Object.freeze(members), missingMembers: Object.freeze(missingMembers), pending: retained?.dissolve === true });
       this.#reviewed.set(reviewed, { roster, retained: retained?.targets ?? [], stopped });
       return reviewed;
     } finally { await lease.release(); }
+  }
+
+  async recoverMembers(reviewed, { isCurrent, signal } = {}) {
+    const guard = () => {
+      signal?.throwIfAborted();
+      currentHome(isCurrent);
+      return true;
+    };
+    guard();
+    const state = this.#reviewed.get(reviewed);
+    if (!state || this.#busy) throw Error('Review this group again before looking for its lamps.');
+    if (!reviewed.missingMembers.length) throw Error('No missing lamps are eligible to be saved from this group.');
+    this.#reviewed.delete(reviewed);
+    this.#busy = true;
+    const { id, incarnation, missingMembers } = reviewed;
+    try {
+      let addresses;
+      try {
+        addresses = discoveryAddresses(await this.discover());
+      } catch {
+        guard();
+        throw Error('Couldn’t search for the missing lamps. Check Local Network access and try again.');
+      }
+      guard();
+      const saved = [];
+      for (const member of missingMembers) {
+        const address = addresses.get(member.id);
+        if (!address || !this.#memberCanBeRecovered(member.id)) continue;
+        const lease = await this.#acquire(id, guard);
+        try {
+          guard();
+          const raw = lease.lamp.raw;
+          requireActiveGroup(raw.sync, id, incarnation);
+          checkDeletionReadiness(raw, reviewed.name);
+          const roster = groupRoster(raw.sync, id);
+          if (roster.length !== state.roster.length || roster.some((lamp, index) => lamp !== state.roster[index])) {
+            throw Error('The group membership changed. Review its lamps before continuing.');
+          }
+          if (!this.#memberCanBeRecovered(member.id)) continue;
+          try {
+            await this.saveMember({ ...member, address, leader: id, incarnation }, { signal });
+          } catch {
+            guard();
+            continue;
+          }
+          guard();
+          const row = this.directory.entry(member.id);
+          if (personalLamp(row) && !row.provisional && row.wifiAddress) saved.push({ id: member.id, name: row.name || member.name });
+        } finally { await lease.release(); }
+      }
+      guard();
+      if (!saved.length) {
+        throw Error('Couldn’t verify and save the missing lamps. Make sure they’re on this Wi-Fi and still in this group.');
+      }
+      return saved;
+    } finally { this.#busy = false; }
   }
 
   async remove(reviewed, { isCurrent } = {}) {

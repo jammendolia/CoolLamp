@@ -14,6 +14,7 @@ function fixture() {
   const saved = new Map();
   const writes = [];
   const active = new Set([coordinator, follower]);
+  const unsaved = new Set();
   const storage = { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) };
   const hooks = { beforeWrite() {}, afterWrite() {} };
   for (const [index, id] of [coordinator, follower].entries()) {
@@ -62,8 +63,8 @@ function fixture() {
     hooks.afterWrite(id, pathname);
     return { status: 200, data: 'saved' };
   } };
-  const build = options => new GroupDeletion(http, { directory: { entry: id => entries.get(id)?.row }, storage, ...options });
-  return { build, entries, writes, active, hooks, saved };
+  const build = options => new GroupDeletion(http, { directory: { entry: id => unsaved.has(id) ? null : entries.get(id)?.row }, storage, ...options });
+  return { build, entries, writes, active, hooks, saved, unsaved };
 }
 
 const owner = { isCurrent: () => true };
@@ -97,6 +98,131 @@ test('keeps an offline follower visibly pending across relaunch and the active H
   assert.equal(reviewed.pending, true);
   assert.equal((await relaunched.remove(reviewed, owner)).phase, 'dissolved');
   assert.deepEqual(relaunched.pending(scope), []);
+});
+
+test('explicitly saves a missing roster lamp and asks for a new review before deletion', async () => {
+  const f = fixture();
+  f.unsaved.add(follower);
+  const leader = f.entries.get(coordinator).raw;
+  leader.sync.peers = [{ id: follower, name: 'Knot' }];
+  const initial = f.build();
+  const pending = await initial.remove(await initial.review(target, owner), owner);
+  assert.equal(pending.phase, 'dissolution-pending');
+  const journal = [...f.saved];
+  const address = f.entries.get(follower).row.wifiAddress;
+  const { signal } = new AbortController();
+  let scans = 0, saves = 0;
+  const credentialReads = [];
+  const deletion = f.build({
+    credential: async ({ id }) => { credentialReads.push(id); return null; },
+    discover: async () => {
+      scans++;
+      return { lamps: [{ id: follower, address }, { id: '130010000002', address: '192.168.80.100' }] };
+    },
+    canRecoverMember: id => f.unsaved.has(id),
+    saveMember: async (member, options) => {
+      saves++;
+      assert.deepEqual(member, { id: follower, name: 'Knot', address, leader: coordinator, incarnation });
+      assert.equal(options.signal, signal);
+      f.entries.get(follower).row.name = 'Knot';
+      f.unsaved.delete(follower);
+    }
+  });
+  const reviewed = await deletion.review(target, owner);
+  assert.equal(reviewed.pending, true);
+  assert.deepEqual(reviewed.missingMembers, [{ id: follower, name: 'Knot' }]);
+  assert.deepEqual(reviewed.members[1], reviewed.missingMembers[0]);
+  assert(Object.isFrozen(reviewed.missingMembers) && Object.isFrozen(reviewed.missingMembers[0]));
+  assert.deepEqual([scans, saves, f.writes.length], [0, 0, 0]);
+  assert.deepEqual(await deletion.recoverMembers(reviewed, { ...owner, signal }), [{ id: follower, name: 'Knot' }]);
+  assert.deepEqual([scans, saves, f.writes.length], [1, 1, 0]);
+  assert.deepEqual(credentialReads, [coordinator, coordinator]);
+  assert.deepEqual([...f.saved], journal);
+  await assert.rejects(deletion.remove(reviewed, owner), /Review this group again/);
+  const fresh = await deletion.review(target, owner);
+  assert.deepEqual(fresh.missingMembers, []);
+  assert.equal((await deletion.remove(fresh, owner)).phase, 'dissolved');
+  assert.deepEqual(deletion.pending(scope), []);
+  assert.equal(f.unsaved.has(follower), false);
+  assert.equal(f.entries.get(follower).row.name, 'Knot');
+  assert.equal(f.entries.size, 2);
+});
+
+test('a roster retry never recovers an existing, forgotten, or retained-only lamp', async () => {
+  const f = fixture();
+  const leader = f.entries.get(coordinator).raw;
+  const deletion = f.build({
+    discover: async () => assert.fail('review must not scan'),
+    canRecoverMember: () => true,
+    saveMember: async () => assert.fail('review must not save')
+  });
+  assert.deepEqual((await deletion.review(target, owner)).missingMembers, []);
+  f.unsaved.add(follower);
+  leader.sync.peers = [{ id: follower, name: 'bad\nname' }];
+  const forgotten = f.build({ discover: deletion.discover, canRecoverMember: () => false, saveMember: deletion.saveMember });
+  const reviewed = await forgotten.review(target, owner);
+  assert.deepEqual(reviewed.missingMembers, []);
+  assert.deepEqual(reviewed.members[1], { id: follower, name: follower });
+  await assert.rejects(forgotten.recoverMembers(reviewed, owner), /No missing lamps/);
+  assert.equal((await deletion.remove(await deletion.review(target, owner), owner)).phase, 'dissolution-pending');
+  leader.sync.order = [{ id: coordinator, online: true }];
+  const retained = await deletion.review(target, owner);
+  assert.deepEqual(retained.members.map(member => member.id), [coordinator, follower]);
+  assert.deepEqual(retained.missingMembers, []);
+  Object.assign(leader.sync, { role: 0, leader: '', incarnation: '', order: [] });
+  assert.deepEqual((await deletion.review(target, owner)).missingMembers, []);
+});
+
+test('recovery rejects a stale scope, coordinator identity, incarnation, or roster', async () => {
+  for (const change of ['scope', 'identity', 'incarnation', 'roster']) {
+    const f = fixture();
+    f.unsaved.add(follower);
+    const leader = f.entries.get(coordinator).raw;
+    let current = true;
+    const guard = { isCurrent: () => current };
+    const deletion = f.build({
+      discover: async () => {
+        if (change === 'scope') current = false;
+        if (change === 'identity') leader.deviceId = '130010000002';
+        if (change === 'incarnation') leader.sync.incarnation = '2'.repeat(32);
+        if (change === 'roster') leader.sync.order.reverse();
+        return { lamps: [{ id: follower, address: '192.168.80.21' }] };
+      },
+      canRecoverMember: () => true,
+      saveMember: async () => assert.fail('stale review must not save')
+    });
+    const review = await deletion.review(target, guard);
+    await assert.rejects(deletion.recoverMembers(review, guard), /selection changed|different lamp|no longer reports|membership changed/);
+    assert.deepEqual(f.writes, []);
+    assert.deepEqual(deletion.pending(scope), []);
+  }
+});
+
+test('recovery tries only unambiguous routes and returns the members whose saves succeeded', async () => {
+  const f = fixture();
+  f.unsaved.add(follower);
+  const failed = '130010000002', ambiguous = '140010000002';
+  f.entries.get(coordinator).raw.sync.order.push({ id: failed }, { id: ambiguous });
+  const attempted = [];
+  const deletion = f.build({
+    discover: async () => ({ lamps: [
+      { id: follower, address: '192.168.80.21' }, { id: failed, address: '192.168.80.22' },
+      { id: ambiguous, address: '192.168.80.23' }, { id: ambiguous, address: '192.168.80.24' }
+    ] }),
+    canRecoverMember: () => true,
+    saveMember: async ({ id }) => {
+      attempted.push(id);
+      if (id === failed) throw Error('Lamp authentication failed.');
+      f.unsaved.delete(id);
+    }
+  });
+  const reviewed = await deletion.review(target, owner);
+  assert.deepEqual(await deletion.recoverMembers(reviewed, owner), [{ id: follower, name: 'Window lamp' }]);
+  assert.deepEqual(attempted, [follower, failed]);
+  const missing = await deletion.review(target, owner);
+  assert.deepEqual(missing.missingMembers.map(member => member.id), [failed, ambiguous]);
+  await assert.rejects(deletion.recoverMembers(missing, owner), /Couldn’t verify and save/);
+  assert.deepEqual(f.writes, []);
 });
 
 test('rechecks a saved deletion after the timing lamp becomes ready, without sending a deletion on review', async () => {

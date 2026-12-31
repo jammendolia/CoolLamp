@@ -772,7 +772,7 @@ export class LampDeviceSetup {
     this.#groupAccess.set(device.id, { target: state.target, origin: device.wifiAddress, bootSession: state.bootSession, group, token });
   }
 
-  async #wifiState(device, signal, password) {
+  async #wifiState(device, signal, password, onLampName) {
     const state = revisionSnapshot(await this.#httpRead(device, '/api/revision', signal, controlRevisionMs, password), device.id);
     if (state.syncRole === 0) {
       this.#groupAccess.delete(device.id);
@@ -787,17 +787,26 @@ export class LampDeviceSetup {
     }
     if (raw?.deviceId !== device.id) throw Error('The lamp’s Wi-Fi identity did not match.');
     const light = lightWithGroup(state, raw.sync, raw);
+    onLampName?.(raw.name);
     this.#rememberGroupAccess(device, light, raw.token);
     return light;
   }
 
-  rememberLan({ id, name, room = '', address } = {}, { signal, password, provisional = false } = {}) {
+  rememberLan({ id, name, room = '', address } = {}, { signal, password, provisional = false, expectedGroup } = {}) {
+    const group = expectedGroup === undefined ? null : { leader: expectedGroup?.leader, incarnation: expectedGroup?.incarnation };
     return this.#run(async () => {
       const wifiAddress = localAddress(address);
       const roomName = cleanLabel(room, 48, true);
       if (!canonical.test(id || '') || !cleanLabel(name, 48) || roomName === null || !wifiAddress) throw Error('Choose a known lamp on your Wi-Fi network.');
       if (this.#inventory.wasForgotten(id)) throw Error('This lamp was removed from this app. Add it again using Bluetooth.');
       const current = this.#inventory.get(id);
+      if (group) {
+        if (current) throw Error('This lamp is already saved in Devices.');
+        if (provisional !== true || password !== undefined || typeof group.leader !== 'string' || !canonical.test(group.leader) ||
+            group.leader === id || typeof group.incarnation !== 'string' || !incarnationId.test(group.incarnation)) {
+          throw Error('Couldn’t verify the lamp in this group.');
+        }
+      }
       if (current?.wifiChange) throw Error('Check the last Wi-Fi change before connecting over Wi-Fi.');
       if (password !== undefined && (!this.#credential || typeof password !== 'string' || password.length === 0 ||
           new TextEncoder().encode(password).length > 63)) throw Error('Enter a valid lamp access password.');
@@ -809,11 +818,21 @@ export class LampDeviceSetup {
       const access = password ?? (provisional ? factoryPassword : await this.#wifiPassword(candidate));
       if (!access) throw needsLampPassword(wifiAddress);
       const descriptor = lampDescriptor(await this.#httpRead(candidate, '/api/descriptor', signal, 3000, access), id);
-      const state = await this.#wifiState(candidate, signal, access);
+      let savedName = name;
+      const state = await this.#wifiState(candidate, signal, access, group ? observedName => {
+        savedName = cleanLabel(observedName, 48) || name;
+      } : undefined);
       signal?.throwIfAborted();
       if (password !== undefined) await this.#credential({ id, value: password });
       signal?.throwIfAborted();
-      const device = this.#inventory.saveVerified({ accessoryId: null, setupComplete: true, name, ...current, ...candidate, room: current?.room || roomName,
+      if (group) {
+        const membership = state.group;
+        if (membership.role !== 2 || membership.version !== 3 || membership.leader !== group.leader || membership.incarnation !== group.incarnation) {
+          throw Error('Couldn’t verify the lamp in this group.');
+        }
+        if (this.#inventory.get(id) || this.#inventory.wasForgotten(id)) throw Error('This lamp’s saved setup changed.');
+      }
+      const device = this.#inventory.saveVerified({ accessoryId: null, setupComplete: true, name: savedName, ...current, ...candidate, room: current?.room || roomName,
         style: descriptor.model.artworkFamily, firmwareVersion: descriptor.firmwareVersion, verifyWifiRoute: false }, state.target);
       this.#uncertain.delete(id);
       return this.#result(device, state, 'wifi', null);

@@ -61,7 +61,7 @@ function fixture({ setupGrant, extendedCatalog = false, credential, authorizatio
   const nameStateReads = [];
   const catalogEntryReads = [];
   lamp.bluetoothCatalogAttempts = 0;
-  const syncStatus = () => ({ version: 3, role: lamp.groupRole, active: lamp.active, paused: lamp.paused, count: lamp.visualCount,
+  const syncStatus = () => ({ version: lamp.groupVersion ?? 3, role: lamp.groupRole, active: lamp.active, paused: lamp.paused, count: lamp.visualCount,
     leader: lamp.groupRole === 2 ? lamp.leader : lamp.groupRole === 1 ? lamp.id : '', incarnation: lamp.incarnation,
     ...(lamp.coordinatorSoloV1 && { coordinatorSoloV1: true }) });
   function applyLight(fields, route) {
@@ -1857,6 +1857,103 @@ test('LAN-only admission verifies canonical identity, preserves the saved group,
   await assert.rejects(f.setup.read(id));
   await assert.rejects(f.setup.setBrightness(id, 30));
   assert.deepEqual(f.connections, []);
+});
+
+const followerLocator = { id, name: 'Fixture follower', room: 'Living room', address: '192.168.80.51' };
+const followerAdmission = { provisional: true, expectedGroup: { leader: otherId, incarnation } };
+
+test('an unsaved group follower can be saved using authenticated Wi-Fi reads alone', async () => {
+  const credential = async () => assert.fail('Group admission must not look up lamp credentials.');
+  const f = fixture({ credential });
+  Object.assign(f.lamp, { groupRole: 2, paused: true, accessPassword: 'coollamp', name: 'Knot Wi-Fi name' });
+
+  const result = await f.setup.rememberLan(followerLocator, followerAdmission);
+  assert.equal(result.device, f.inventory.get(id));
+  assert.equal(result.device.name, 'Knot Wi-Fi name');
+  assert.deepEqual(new DeviceInventory({ storage: f.storage }).get(id), result.device);
+  assert.deepEqual([result.device.accessoryId, result.device.factoryWifiAccess, result.device.room], [null, true, 'Living room']);
+  assert.deepEqual(result.state.group, { role: 2, version: 3, leader: otherId, incarnation, active: false, paused: true, canControl: true });
+  assert.deepEqual(f.httpCalls, [
+    { path: '/api/descriptor', method: 'GET' }, { path: '/api/revision', method: 'GET' }, { path: '/api/state/current', method: 'GET' }
+  ]);
+  assert.deepEqual(f.connections, []);
+});
+
+test('group admission requires both the lamp identity and the exact current follower membership', async t => {
+  for (const [reason, state, error] of [
+    ['different lamp', { lanId: otherId }, /Invalid lamp descriptor/],
+    ['solo playback without membership', { groupRole: 0 }, /verify the lamp in this group/],
+    ['coordinator', { groupRole: 1 }, /verify the lamp in this group/],
+    ['different leader', { leader: 'a'.repeat(12) }, /verify the lamp in this group/],
+    ['different incarnation', { incarnation: '4'.repeat(32) }, /verify the lamp in this group/],
+    ['older protocol', { groupVersion: 2 }, /verify the lamp in this group/]
+  ]) await t.test(reason, async () => {
+    const f = fixture();
+    Object.assign(f.lamp, { groupRole: 2 }, state);
+    await assert.rejects(f.setup.rememberLan(followerLocator, followerAdmission), error);
+    assert.deepEqual(f.inventory.items, []);
+    assert(f.httpCalls.every(({ method }) => method === 'GET'));
+    assert.deepEqual(f.connections, []);
+  });
+
+  const f = fixture();
+  f.lamp.groupRole = 2;
+  const request = f.http.request;
+  f.http.request = async options => {
+    const response = await request(options);
+    return options.url.endsWith('/api/state/current') ? { ...response, data: { ...response.data, deviceId: otherId } } : response;
+  };
+  await assert.rejects(f.setup.rememberLan(followerLocator, followerAdmission), /Wi-Fi identity did not match/);
+  assert.deepEqual(f.inventory.items, []);
+});
+
+test('group admission uses only provisional factory access and leaves saved routes and Forget untouched', async () => {
+  const credential = async () => assert.fail('Group admission must not read or store a custom password.');
+  const f = fixture({ credential });
+  f.lamp.groupRole = 2;
+  await assert.rejects(f.setup.rememberLan(followerLocator, { ...followerAdmission, provisional: false }), /verify the lamp in this group/);
+  await assert.rejects(f.setup.rememberLan(followerLocator, { ...followerAdmission, password: 'fixture-custom-access' }), /verify the lamp in this group/);
+  const saved = f.inventory.saveVerified({ id, name, room: '', accessoryId, setupComplete: true }, id);
+  await assert.rejects(f.setup.rememberLan(followerLocator, followerAdmission), /already saved/);
+  assert.equal(f.inventory.get(id), saved);
+  f.inventory.forget(id);
+  await assert.rejects(f.setup.rememberLan(followerLocator, followerAdmission), /removed from this app/);
+  assert.deepEqual(f.httpCalls, []);
+  assert.equal(f.inventory.wasForgotten(id), true);
+
+  const another = fixture({ credential });
+  Object.assign(another.lamp, { groupRole: 2, accessPassword: 'fixture-custom-access' });
+  await assert.rejects(another.setup.rememberLan(followerLocator, followerAdmission), { needsPassword: true });
+  assert.deepEqual(another.inventory.items, []);
+  assert.deepEqual(another.connections, []);
+  assert.deepEqual(another.httpCalls, [{ path: '/api/descriptor', method: 'GET' }]);
+});
+
+test('group admission discards a fresh proof if another record appears, the lamp is forgotten, or its Home changes', async t => {
+  for (const reason of ['saved', 'forgotten', 'Home changed']) await t.test(reason, async () => {
+    const f = fixture();
+    f.lamp.groupRole = 2;
+    const controller = new AbortController();
+    let saved;
+    const request = f.http.request;
+    f.http.request = async options => {
+      const response = await request(options);
+      if (options.url.endsWith('/api/state/current')) {
+        if (reason === 'Home changed') {
+          controller.abort(Error(reason));
+          f.inventory.selectStorage({ getItem: () => '[]', setItem: () => assert.fail('Saved in a different Home.') });
+        } else {
+          saved = f.inventory.saveVerified({ id, name, room: '', accessoryId, setupComplete: true }, id);
+          if (reason === 'forgotten') f.inventory.forget(id);
+        }
+      }
+      return response;
+    };
+    await assert.rejects(f.setup.rememberLan(followerLocator, { ...followerAdmission, signal: controller.signal }),
+      reason === 'Home changed' ? /Home changed/ : /saved setup changed/);
+    assert.equal(f.inventory.get(id), reason === 'saved' ? saved : null);
+    assert.equal(f.inventory.wasForgotten(id), reason === 'forgotten');
+  });
 });
 
 test('a provisional legacy Wi-Fi address never receives a saved private password', async () => {

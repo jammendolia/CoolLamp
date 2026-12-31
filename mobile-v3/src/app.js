@@ -94,9 +94,14 @@ let accountsRestored = false;
 const localLightsAvailable = () => Boolean(!stagingOwner && isNative && household?.live && accountsRestored);
 const personalHome = () => localLightsAvailable() && !household.token;
 const inventory = new DeviceInventory({ storage: household?.live ? null : globalThis.localStorage });
+let wifiDiscovery;
+const discoverOnWifi = () => {
+  wifiDiscovery ??= native.discover().finally(() => { wifiDiscovery = undefined; });
+  return wifiDiscovery;
+};
 const directory = new HomeDirectory({
   inventory, seeds: household?.live ? [] : __COOLLAMP_PREVIEW_HOME__, http: CapacitorHttp, credential,
-  discover: isNative ? () => native.discover() : undefined,
+  discover: isNative ? discoverOnWifi : undefined,
   factoryPassword: defaultPassword,
   storage: profileStorage,
   legacyHome: stagingOwner ? null : readLegacyHomeMigration({ localPersonal: isNative })
@@ -125,7 +130,7 @@ if (household?.live && isNative) {
 const recovery = household?.live && isNative ? new HomeRecovery({
   client: household, inventory, directory, setup, storage: profileStorage ?? globalThis.localStorage,
   credential: Capacitor.getPlatform() === 'ios' ? credential : undefined,
-  discover: () => native.discover(),
+  discover: discoverOnWifi,
   onChange: () => refreshHomeScope()
 }) : null;
 if (recovery) {
@@ -150,7 +155,13 @@ const groupNameEditor = mountInlineName('group', { label: 'group', limit: 64, sa
   renameGroup(target, name);
   groupNameEditor.update(groupNameTarget());
 } });
-const groupDeletion = new GroupDeletion(CapacitorHttp, { directory, credential, storage: profileStorage });
+const groupDeletion = new GroupDeletion(CapacitorHttp, {
+  directory, credential, storage: profileStorage,
+  discover: isNative ? discoverOnWifi : undefined,
+  canRecoverMember: id => !inventory.get(id) && !inventory.wasForgotten(id),
+  saveMember: ({ id, name, address, leader, incarnation }, { signal }) =>
+    setup.rememberLan({ id, name, address }, { signal, provisional: true, expectedGroup: { leader, incarnation } })
+});
 const homeGroups = mountHomeGroups({
   directory, deletion: groupDeletion, scope: groupManagementScope,
   refresh: refreshEnrollmentDirectory,
