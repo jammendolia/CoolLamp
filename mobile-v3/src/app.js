@@ -275,7 +275,7 @@ function refreshUpdates() {
 }
 
 function canCheckUpdatesQuietly() {
-  if (!canEnrollGroup()) return false;
+  if (!canEnrollGroup() || $('delete-group-dialog').open) return false;
   return document.visibilityState !== 'hidden' && ['home', 'devices', 'updates'].some(id => !$(id).hidden);
 }
 

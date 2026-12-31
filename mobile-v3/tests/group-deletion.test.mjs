@@ -99,6 +99,54 @@ test('keeps an offline follower visibly pending across relaunch and the active H
   assert.deepEqual(relaunched.pending(scope), []);
 });
 
+test('rechecks a saved deletion after the timing lamp becomes ready, without sending a deletion on review', async () => {
+  const f = fixture();
+  const initial = f.build();
+  f.active.delete(follower);
+  assert.equal((await initial.remove(await initial.review(target, owner), owner)).phase, 'dissolution-pending');
+  f.active.add(follower);
+  const deletion = f.build();
+  const raw = f.entries.get(coordinator).raw;
+  for (const [phase, message] of [[1, /Desk lamp is checking for updates/], [3, /Desk lamp is updating/],
+    [4, /Desk lamp is restarting/]]) {
+    raw.firmware.phase = phase;
+    await assert.rejects(deletion.review(target, owner), { message, recheck: true });
+    assert.deepEqual(f.writes, []);
+  }
+  raw.firmware.phase = 0;
+  raw.calibration = { active: true };
+  await assert.rejects(deletion.review(target, owner), /Finish setup on Desk lamp/);
+  raw.calibration.active = false;
+  raw.sync.membershipLocked = true;
+  await assert.rejects(deletion.review(target, owner), /Desk lamp reports that group changes are locked/);
+  assert.deepEqual(deletion.pending(scope), [{ id: coordinator, incarnation, pendingCount: 1 }]);
+  assert.deepEqual(f.writes, []);
+  raw.sync.membershipLocked = false;
+  raw.firmware.phase = 2;
+  const reviewed = await deletion.review(target, owner);
+  assert.equal(reviewed.pending, true);
+  assert.deepEqual(f.writes, []);
+  assert.equal((await deletion.remove(reviewed, owner)).phase, 'dissolved');
+  assert.deepEqual(deletion.pending(scope), []);
+});
+
+test('finishes a saved deletion if the former timing lamp is already independent and now checking for updates', async () => {
+  const f = fixture();
+  const initial = f.build();
+  f.active.delete(follower);
+  assert.equal((await initial.remove(await initial.review(target, owner), owner)).phase, 'dissolution-pending');
+  f.active.add(follower);
+  const leader = f.entries.get(coordinator).raw;
+  Object.assign(leader.sync, { role: 0, leader: '', incarnation: '', order: [] });
+  leader.firmware.phase = 1;
+  const deletion = f.build();
+  const reviewed = await deletion.review(target, owner);
+  assert.deepEqual(f.writes, []);
+  assert.equal((await deletion.remove(reviewed, owner)).phase, 'dissolved');
+  assert.deepEqual(f.writes.map(write => write.id), [follower]);
+  assert.deepEqual(deletion.pending(scope), []);
+});
+
 test('never writes to a Home after leaving it or to a group replaced after confirmation', async () => {
   for (const change of ['scope', 'incarnation', 'roster']) {
     const f = fixture();

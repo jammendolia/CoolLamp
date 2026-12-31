@@ -149,11 +149,12 @@
         </section>
       </template>
       <dialog id="delete-group-dialog" class="group-removal-dialog device-panel" aria-labelledby="delete-group-title" aria-describedby="delete-group-description">
-        <h2 id="delete-group-title">Delete group?</h2>
+        <h2 id="delete-group-title" tabindex="-1">Delete group?</h2>
         <p id="delete-group-description">Its lamps will stay in Devices and can be controlled individually.</p>
         <p class="secondary-copy" id="delete-group-status" role="status"></p>
         <div class="setup-actions">
           <button class="secondary-button" id="cancel-delete-group" type="button" autofocus>Cancel</button>
+          <button class="secondary-button" id="retry-delete-group" type="button" hidden>Check again</button>
           <button class="secondary-button group-removal-action" id="confirm-delete-group" type="button" disabled>Delete group</button>
         </div>
       </dialog>

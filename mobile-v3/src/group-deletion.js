@@ -28,6 +28,22 @@ function groupRoster(sync, id) {
   return ids;
 }
 
+function checkDeletionReadiness(raw, name) {
+  if (raw.firmware?.phase === 1) {
+    throw Object.assign(Error(name + ' is checking for updates.'), { recheck: true });
+  }
+  if (raw.firmware?.phase === 3 || raw.firmware?.phase === 4) {
+    const action = raw.firmware.phase === 3 ? ' is updating.' : ' is restarting after an update.';
+    throw Object.assign(Error(name + action + ' Keep it powered.'), { recheck: true });
+  }
+  if (raw.calibration?.active) {
+    throw Error('Finish setup on ' + name + ', then check again.');
+  }
+  if (raw.sync.membershipLocked) {
+    throw Error(name + ' reports that group changes are locked. If a group update is in progress, finish it before checking again.');
+  }
+}
+
 export class GroupDeletion {
   #reviewed = new WeakMap();
   #busy = false;
@@ -106,14 +122,12 @@ export class GroupDeletion {
       if (!stopped && (sync?.role !== 1 || sync.leader !== id || sync.incarnation !== incarnation)) {
         throw Error('The lamp no longer reports this group. Refresh before trying again.');
       }
-      if (sync.membershipLocked || raw.calibration?.active || [1, 3, 4].includes(raw.firmware?.phase)) {
-        throw Error('Finish lamp setup or updating before deleting the group.');
-      }
+      const row = this.directory.entry(id);
+      if (!stopped) checkDeletionReadiness(raw, row.name);
       const roster = stopped ? [] : groupRoster(sync, id);
       const members = [...new Set([id, ...roster, ...(retained?.targets ?? [])])].map(memberId => Object.freeze({
         id: memberId, name: this.directory.entry(memberId)?.name || memberId
       }));
-      const row = this.directory.entry(id);
       const reviewed = Object.freeze({ id, scope, incarnation, name: row.groupName || row.name,
         members: Object.freeze(members), pending: retained?.dissolve === true });
       this.#reviewed.set(reviewed, { roster, retained: retained?.targets ?? [], stopped });

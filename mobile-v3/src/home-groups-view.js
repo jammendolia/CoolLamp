@@ -1,5 +1,8 @@
 import { mountInlineName } from './inline-name.js';
 
+const recheckDelay = 4000;
+const maxAutomaticRechecks = 4;
+
 export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup, rename, onResult }) {
   const root = document.getElementById('home-groups');
   const template = document.getElementById('home-group-card-template');
@@ -9,6 +12,7 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
   const status = document.getElementById('delete-group-status');
   const cancel = document.getElementById('cancel-delete-group');
   const confirm = document.getElementById('confirm-delete-group');
+  const retry = document.getElementById('retry-delete-group');
   const cards = new Map();
   let lastScope;
   let dialogState;
@@ -62,23 +66,40 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
     }
   }
 
-  async function offerDelete(card) {
+  function offerDelete(card) {
     if (dialog.open || !card.scope || !active(card.scope)) return;
     card.editor.close();
     feedback.textContent = '';
-    const state = { scope: card.scope, card, name: card.data.name, reviewed: null, sending: false };
+    const state = { scope: card.scope, card, name: card.data.name, target: null, reviewed: null,
+      checking: false, sending: false, rechecks: 0, timer: undefined };
     dialogState = state;
     title.textContent = card.data.pending ? 'Finish deleting ' + state.name + '?' : 'Delete ' + state.name + '?';
-    status.textContent = 'Checking group membership…';
     cancel.textContent = 'Cancel';
     cancel.disabled = false;
-    confirm.textContent = card.data.pending ? 'Finish deleting' : 'Delete group';
-    confirm.disabled = true;
+    confirm.hidden = retry.hidden = true;
     dialog.showModal();
+    return reviewDeletion(state);
+  }
+
+  function showRetry(message) {
+    status.textContent = message;
+    if (document.activeElement === confirm) title.focus({ preventScroll: true });
+    confirm.hidden = true;
+    retry.hidden = false;
+  }
+
+  async function reviewDeletion(state, automatic = false) {
+    if (!current(state) || state.checking || state.sending) return;
+    clearTimeout(state.timer);
+    state.checking = true;
+    state.reviewed = null;
+    retry.disabled = true;
+    if (!automatic) status.textContent = 'Checking group membership…';
     try {
-      const target = await verifiedTarget(card);
+      const target = state.target ?? await verifiedTarget(state.card);
       if (!current(state)) return;
       if (!target) throw Error('Open the Home that owns this group and try again.');
+      state.target = target;
       const reviewed = await deletion.review(target, { isCurrent: () => current(state) });
       if (!current(state)) return;
       state.reviewed = reviewed;
@@ -87,34 +108,52 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
       confirm.textContent = reviewed.pending ? 'Finish deleting' : 'Delete group';
       status.textContent = reviewed.members.length > 1 ?
         reviewed.members.map(member => member.name).join(' · ') : '';
-      confirm.disabled = false;
+      if (document.activeElement === retry) title.focus({ preventScroll: true });
+      retry.hidden = true;
+      confirm.hidden = confirm.disabled = false;
     } catch (error) {
-      if (current(state)) status.textContent = error.message || 'Couldn’t verify this group.';
+      if (!current(state)) return;
+      const message = error.message || 'Couldn’t verify this group.';
+      const willRecheck = error.recheck === true && state.rechecks < maxAutomaticRechecks;
+      showRetry(willRecheck ? message + ' We’ll check again here.' : message);
+      if (willRecheck) {
+        state.rechecks++;
+        state.timer = setTimeout(() => void reviewDeletion(state, true), recheckDelay);
+      }
+    } finally {
+      state.checking = false;
+      if (current(state)) retry.disabled = false;
     }
   }
 
   async function deleteReviewed() {
     const state = dialogState;
-    if (!state?.reviewed || state.sending || !current(state)) return;
+    if (!state?.reviewed || state.checking || state.sending || !current(state)) return;
+    const reviewed = state.reviewed;
+    state.reviewed = null;
     state.sending = true;
     confirm.disabled = cancel.disabled = true;
     status.textContent = 'Waiting for the lamps to confirm…';
     try {
-      const result = await deletion.remove(state.reviewed, { isCurrent: () => current(state) });
+      const result = await deletion.remove(reviewed, { isCurrent: () => current(state) });
       if (!current(state)) return;
-      onResult(state.reviewed, result);
+      onResult(reviewed, result);
       if (result.phase === 'dissolved' && result.coordinatorStopped) {
         feedback.textContent = state.name + ' deleted. Its lamps are still in Devices.';
         dialog.close();
         document.getElementById('home-title').focus({ preventScroll: true });
       } else {
-        status.textContent = result.phase === 'dissolution-pending'
-          ? 'Deletion is pending. Reconnect the lamps and choose Finish deleting on the group card.'
-          : 'Couldn’t confirm deletion. Check the group before trying again.';
+        const waiting = (result.pending ?? []).map(({ id }) => {
+          const name = reviewed.members.find(member => member.id === id)?.name;
+          return name && name !== id ? name : 'lamp ending ' + id.slice(-6).toUpperCase();
+        });
+        showRetry(waiting.length
+          ? 'Deletion is waiting for ' + waiting.join(', ') + ' to confirm. Check their connection, then try again.'
+          : 'Couldn’t confirm deletion. Check the group before trying again.');
         cancel.textContent = 'Close';
       }
     } catch (error) {
-      if (current(state)) status.textContent = error.message || 'Couldn’t delete this group.';
+      if (current(state)) showRetry(error.message || 'Couldn’t delete this group.');
     } finally {
       state.sending = false;
       if (current(state)) cancel.disabled = false;
@@ -201,6 +240,7 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
 
   function close() {
     for (const { editor } of cards.values()) editor.close();
+    clearTimeout(dialogState?.timer);
     if (dialog.open) dialog.close();
     dialogState = null;
     feedback.textContent = '';
@@ -210,12 +250,19 @@ export function mountHomeGroups({ directory, deletion, scope, refresh, openGroup
   dialog.addEventListener('close', () => {
     if (!dialog.open) {
       const state = dialogState;
+      clearTimeout(state?.timer);
       dialogState = null;
       cancel.disabled = false;
       if (state?.card.node.isConnected && active(state.scope)) state.card.fields.delete.focus({ preventScroll: true });
     }
   });
   cancel.onclick = () => { if (!dialogState?.sending) dialog.close(); };
+  retry.onclick = () => {
+    const state = dialogState;
+    if (!state) return;
+    state.rechecks = 0;
+    return reviewDeletion(state);
+  };
   confirm.onclick = deleteReviewed;
   return { render, close };
 }
