@@ -305,6 +305,7 @@
         </li>
       </template>
       <button class="secondary-button devices-entry" id="devices-open-updates" type="button">Updates <span aria-hidden="true">›</span></button>
+      <button class="text-button" id="restore-lamp-button" type="button" hidden>Restore a lamp</button>
       <p id="devices-feedback" class="secondary-copy devices-feedback" role="status"></p>
     </section>
     <dialog id="device-room-dialog" class="device-room-dialog device-panel" aria-labelledby="device-room-title">
@@ -319,6 +320,17 @@
           <button id="device-room-cancel" class="secondary-button" type="button">Cancel</button>
         </div>
       </form>
+    </dialog>
+    <dialog id="restore-lamp-dialog" class="device-room-dialog device-panel" aria-labelledby="restore-lamp-title">
+      <h2 id="restore-lamp-title">Restore a lamp</h2>
+      <p class="secondary-copy">Find a lamp on this Wi-Fi network or use an existing Bluetooth connection.</p>
+      <div class="setup-actions">
+        <button id="restore-lamp-wifi" class="secondary-button" type="button">Wi-Fi</button>
+        <button id="restore-lamp-bluetooth" class="secondary-button" type="button" hidden>Bluetooth</button>
+      </div>
+      <p id="restore-lamp-status" class="secondary-copy" role="status"></p>
+      <ul id="restore-lamp-candidates" class="device-list" aria-label="Lamps available to restore"></ul>
+      <button id="restore-lamp-close" class="text-button" type="button">Close</button>
     </dialog>
 
     <section id="updates" aria-labelledby="updates-title" hidden>

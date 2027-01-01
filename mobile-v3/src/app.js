@@ -14,6 +14,7 @@ import { readLegacyHomeMigration } from './legacy-home-migration.js';
 import { LampNearbyDiscovery, shareLampRadio } from './nearby-discovery.js';
 import { lampAccessoryAuthorization } from './lamp-accessory-authorization.js';
 import { mountDevices } from './devices-view.js';
+import { mountRestoreLamp } from './restore-lamp-view.js';
 import { mountBrightness } from './brightness-control.js';
 import { mountInlineName } from './inline-name.js';
 import { mountEffectWheel } from './effect-wheel.js';
@@ -199,6 +200,7 @@ const homeGroups = mountHomeGroups({
     emptyGroups.remove(record.scope, record.id);
   }
 });
+let restoreLamp;
 const devices = mountDevices({
   inventory, directory, household, setup, updateManager, personalHome, storage: profileStorage,
   control: linkedDeviceControl({ household, inventory, setup, personalHome,
@@ -212,6 +214,7 @@ const devices = mountDevices({
     checkUpdatesQuietly();
   },
   onPageChange: page => {
+    restoreLamp?.refresh();
     if (page !== 'group') groupNameEditor.close();
     if (page !== 'group' && $('group-member-removal-dialog').open) $('group-member-removal-dialog').close();
     if (page !== 'home') homeGroups.close();
@@ -219,6 +222,14 @@ const devices = mountDevices({
     watchGroup();
   },
   group: { open: openGroup }
+});
+restoreLamp = mountRestoreLamp({
+  allowed: () => personalHome() && !$('devices').hidden,
+  directory, inventory, authorization, setup, discover: discoverOnWifi,
+  onRestored(device) {
+    devices.refresh();
+    setText($('devices-feedback'), `${device.name} is back in Devices.`);
+  }
 });
 if (Capacitor.getPlatform() === 'ios') {
   let pathRevision = 0;
@@ -276,6 +287,7 @@ const accountAccess = household && mountAccountAccess({ client: household, navig
 const peopleAccess = mountPeopleAccess({ client: household, directory, navigation: devices, personalHome,
   nativePasskeys,
   onScopeChange() {
+    restoreLamp.close();
     groupNameEditor.close();
     homeGroups.close();
     clearTimeout(groupTimer);
@@ -303,6 +315,7 @@ else if (previewVersion) {
 }
 function refreshHomeScope() {
   devices.refresh();
+  restoreLamp.refresh();
   renderHomeGroups();
 }
 household?.subscribe(() => {
@@ -326,7 +339,7 @@ function refreshUpdates() {
 }
 
 function canCheckUpdatesQuietly() {
-  if (!canEnrollGroup() || $('delete-group-dialog').open) return false;
+  if (!canEnrollGroup() || $('delete-group-dialog').open || $('restore-lamp-dialog').open) return false;
   return document.visibilityState !== 'hidden' && ['home', 'devices', 'updates'].some(id => !$(id).hidden);
 }
 

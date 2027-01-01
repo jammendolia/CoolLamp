@@ -569,14 +569,26 @@ export class LampDeviceSetup {
     };
   }
 
+  #guardRestore(id, accessoryId, signal) {
+    signal?.throwIfAborted();
+    if (this.#inventory.wasForgotten(id)) throw Error('This lamp was removed from this app.');
+    if (this.#inventory.get(id) || accessoryId && this.#inventory.items.some(row => row.accessoryId === accessoryId)) {
+      throw Error('This lamp is already saved in Devices.');
+    }
+  }
+
   async #connect(device, expectedId, { signal, newAuthorization = false, nearby, legacy, verifyOnly = false,
-    readWifiSetup = true, onReconnecting } = {}) {
+    readWifiSetup = true, onReconnecting, restoreAuthorized = false } = {}) {
     if (newAuthorization && !device.accessoryManaged && await this.#authorization?.available()) {
       throw Error('Use the iPhone’s Find lamp picker to authorize this lamp.');
     }
-    const selected = newAuthorization || !this.#authorization ? device : await this.#authorization.reconnect(device, signal);
+    const selected = newAuthorization || !this.#authorization ? device :
+      await this.#authorization.reconnect(device, signal, { requireAuthorized: restoreAuthorized });
     if (!bluetoothId.test(selected?.deviceId || '') || selected.deviceId.toLowerCase() !== device.deviceId.toLowerCase()) {
       throw Error('The authorized Bluetooth accessory did not match the saved lamp.');
+    }
+    if (restoreAuthorized && (selected.accessoryManaged !== true || selected.newAuthorization !== false)) {
+      throw Error('This lamp is no longer authorized on this iPhone.');
     }
     signal?.throwIfAborted();
     this.#selected = null;
@@ -617,6 +629,7 @@ export class LampDeviceSetup {
         await this.#closeBluetooth();
         return id;
       }
+      if (restoreAuthorized) return await this.#saveRestoredBluetooth(id, choice, guard, signal);
       const existing = this.#inventory.get(id) ?? legacy;
       const modelName = cleanLabel(choice.name, 48) ?? 'CoolLamp';
       const verified = this.#inventory.saveVerified({
@@ -634,11 +647,34 @@ export class LampDeviceSetup {
       return this.#result(this.#selected);
     } catch (error) {
       await this.#bluetooth.disconnect();
-      if (attempt) signal?.throwIfAborted();
+      if (attempt || restoreAuthorized) signal?.throwIfAborted();
       throw setupConnectionError(error, attempt);
     } finally {
       this.#setupAttempt = null;
     }
+  }
+
+  async #saveRestoredBluetooth(id, choice, guard, signal) {
+    const accessoryId = choice.deviceId.toLowerCase();
+    this.#guardRestore(id, accessoryId, signal);
+    const raw = await this.#bluetooth.request('/api/state/current', undefined, undefined, undefined, guard).then(readJson).catch(() => null);
+    guard();
+    if (raw?.deviceId && raw.deviceId !== id) throw Error('The Bluetooth lamp identity did not match.');
+    const wifi = this.#bluetooth.supportsWifiSetup ? await this.#bluetooth.readWifiSetup().catch(() => null) : null;
+    guard();
+    if (wifi && wifi.deviceId !== id) throw Error('The Wi-Fi reply belongs to a different lamp.');
+    this.#guardRestore(id, accessoryId, signal);
+    const name = (raw?.deviceId === id ? cleanLabel(raw.name, 48) : null) || cleanLabel(choice.name, 48) || 'CoolLamp';
+    const device = this.#inventory.saveVerified({ id, accessoryId, accessoryManaged: true, name, room: '', setupComplete: true,
+      style: raw?.deviceId === id ? raw.lampStyle?.model?.artworkFamily || raw.lampStyle?.family : undefined,
+      wifiAddress: wifi?.connected && wifi.phase !== wifiJoining ? localAddress(wifi.address) : null,
+      factoryWifiAccess: wifi?.usingDefaultPassword === true, firmwareVersion: this.#bluetooth.control.firmware }, id);
+    guard();
+    this.#selected = device;
+    this.#latestState = this.#bluetooth.initialState;
+    this.#wifi = wifi;
+    this.#uncertain.delete(id);
+    return this.#result(device);
   }
 
   #rememberWifi(wifi, device) {
@@ -700,6 +736,17 @@ export class LampDeviceSetup {
       this.#latestState = await this.#bluetooth.readLight(id, this.#guard(id, signal));
       this.#uncertain.delete(id);
       return this.#result(device);
+    }, signal);
+  }
+
+  restoreBluetooth(device, { signal } = {}) {
+    return this.#run(() => {
+      if (!this.#authorization || typeof device?.deviceId !== 'string' || !bluetoothId.test(device.deviceId)) {
+        throw Error('Choose a lamp already authorized on this iPhone.');
+      }
+      const accessoryId = device.deviceId.toLowerCase();
+      this.#guardRestore(null, accessoryId, signal);
+      return this.#connect({ deviceId: accessoryId }, null, { signal, restoreAuthorized: true });
     }, signal);
   }
 
@@ -863,6 +910,31 @@ export class LampDeviceSetup {
       if (this.#inventory.get(id) || this.#inventory.wasForgotten(id)) throw Error('This lamp’s saved setup changed.');
       return this.#inventory.saveVerified({ ...candidate, style: descriptor.model.artworkFamily,
         firmwareVersion: descriptor.firmwareVersion }, state.target);
+    }, signal);
+  }
+
+  restoreWifi({ id, name, address } = {}, { signal } = {}) {
+    return this.#run(async () => {
+      const wifiAddress = localAddress(address);
+      if (typeof id !== 'string' || !canonical.test(id) || !wifiAddress) throw Error('Choose a lamp found on this Wi-Fi network.');
+      this.#guardRestore(id, null, signal);
+      const candidate = { id, wifiAddress, factoryWifiAccess: true };
+      // Discovery supplies an address hint. Saved passwords belong only to their previously verified routes.
+      const descriptor = lampDescriptor(await this.#httpRead(candidate, '/api/descriptor', signal, 3000, factoryPassword), id);
+      const raw = readJson(await this.#httpRead(candidate, '/api/state/current', signal, 3000, factoryPassword));
+      if (raw?.deviceId !== id) throw Error('The lamp’s Wi-Fi identity did not match.');
+      if ([1, 2].includes(raw.sync?.role) || [1, 2].includes(descriptor.state.syncRole)) {
+        throw Object.assign(Error('This lamp belongs to a group. Open its group to recover it.'), { code: 'lamp-in-group' });
+      }
+      if (raw.sync?.role !== 0 || descriptor.state.syncRole !== 0) throw Error('Couldn’t verify the lamp’s current group status.');
+      const state = lightWithGroup(descriptor.state, raw.sync, raw);
+      this.#guardRestore(id, null, signal);
+      const device = this.#inventory.saveVerified({ ...candidate, name: cleanLabel(raw.name, 48) || cleanLabel(name, 48) || 'CoolLamp',
+        accessoryId: null, room: '', setupComplete: true, style: descriptor.model.artworkFamily,
+        firmwareVersion: descriptor.firmwareVersion }, state.target);
+      signal?.throwIfAborted();
+      this.#uncertain.delete(id);
+      return this.#result(device, state, 'wifi', null);
     }, signal);
   }
 

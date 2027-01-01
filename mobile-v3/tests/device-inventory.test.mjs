@@ -335,6 +335,130 @@ test('owner recovery preserves explicit Forget and discards a proof when its Hom
   assert.equal(f.inventory.wasForgotten(id), true);
 });
 
+const restoreAuthorization = {
+  async reconnect(device, _signal, options) {
+    assert.deepEqual([device.deviceId, options], [accessoryId, { requireAuthorized: true }]);
+    return { ...device, name: 'Accessory list name', accessoryManaged: true, newAuthorization: false };
+  },
+  async choose() { assert.fail('Recovery must not open the pairing picker.'); },
+  radioReady() {}
+};
+
+test('restores a currently authorized Bluetooth lamp with its state and Wi-Fi route through protected reads', async () => {
+  const f = fixture({ authorization: restoreAuthorization, currentState: true });
+  Object.assign(f.lamp, { name: 'Name from the lamp', power: true, brightness: 50, mode: 3, groupRole: 2, active: true });
+  Object.assign(f.wifi, { connected: true, address: '192.168.80.51', ssid: 'Test network' });
+  const result = await f.setup.restoreBluetooth(candidate);
+  assert.equal(result.device, f.inventory.get(id));
+  assert.equal(result.device.name, 'Name from the lamp');
+  assert.equal(result.device.wifiAddress, 'http://192.168.80.51');
+  assert.equal(result.device.setupComplete, true);
+  assert.equal(result.device.accessoryId, accessoryId);
+  assert.equal(result.device.accessoryManaged, true);
+  assert.deepEqual([result.state.target, result.state.power, result.state.brightness, result.state.mode], [id, true, 50, 3]);
+  assert.deepEqual([result.state.group.role, result.state.group.leader, result.state.group.incarnation], [2, otherId, incarnation]);
+  assert.equal(result.route, 'bluetooth');
+  assert.deepEqual(f.connections, [accessoryId]);
+  assert.deepEqual(f.httpCalls, []);
+  assert.deepEqual([...f.nameWrites, ...f.groupChanges, ...f.lightChanges], []);
+  assert.equal(f.proof.includes('button check'), false);
+});
+
+test('Bluetooth recovery stops when authorization, inventory, identity or Home changes', async t => {
+  await t.test('no accessory authorization', async () => {
+    const f = fixture();
+    await assert.rejects(f.setup.restoreBluetooth(candidate), /already authorized/);
+    const revoked = fixture({ authorization: { ...restoreAuthorization, async reconnect() { throw Error('Authorization revoked'); } } });
+    await assert.rejects(revoked.setup.restoreBluetooth(candidate), /revoked/);
+    assert.deepEqual([...f.connections, ...revoked.connections], []);
+  });
+  await t.test('existing UUID belongs to another device', async () => {
+    const f = fixture({ authorization: restoreAuthorization });
+    const saved = f.inventory.saveVerified({ id: otherId, name, room: '', accessoryId, setupComplete: true }, otherId);
+    await assert.rejects(f.setup.restoreBluetooth(candidate), /already saved/);
+    assert.equal(f.inventory.get(otherId), saved);
+    assert.deepEqual(f.connections, []);
+  });
+  await t.test('protected identity was forgotten', async () => {
+    const f = fixture({ authorization: restoreAuthorization });
+    f.inventory.saveVerified({ id, name, room: '', accessoryId, setupComplete: true }, id);
+    f.inventory.forget(id);
+    await assert.rejects(f.setup.restoreBluetooth(candidate), /removed from this app/);
+    assert.equal(f.inventory.wasForgotten(id), true);
+    assert.deepEqual(f.inventory.items, []);
+    assert.equal(f.writes.includes(14), false);
+  });
+  await t.test('Home changes during Wi-Fi readback', async () => {
+    const f = fixture({ authorization: restoreAuthorization });
+    const controller = new AbortController();
+    f.lamp.onWifiStatusRead = () => {
+      controller.abort(Error('Home changed'));
+      f.inventory.selectStorage({ getItem: () => '[]', setItem: () => assert.fail('Saved in a different Home.') });
+    };
+    await assert.rejects(f.setup.restoreBluetooth(candidate, { signal: controller.signal }), /Home changed/);
+    assert.deepEqual(f.inventory.items, []);
+  });
+});
+
+test('restores a standalone Wi-Fi lamp only at its discovered address with authenticated name', async () => {
+  const f = fixture({ credential: async () => assert.fail('Discovery must not use a saved credential.') });
+  f.lamp.accessPassword = 'coollamp';
+  f.lamp.name = 'Name from the lamp';
+  const result = await f.setup.restoreWifi({ id, name: 'Discovery name', address: '192.168.80.51' });
+  assert.equal(result.device, f.inventory.get(id));
+  assert.deepEqual([result.device.name, result.device.wifiAddress, result.device.accessoryId, result.device.factoryWifiAccess],
+    ['Name from the lamp', 'http://192.168.80.51', null, true]);
+  assert.equal(result.device.setupComplete, true);
+  assert.equal(result.route, 'wifi');
+  assert.deepEqual(f.httpCalls, [{ path: '/api/descriptor', method: 'GET' }, { path: '/api/state/current', method: 'GET' }]);
+  assert.deepEqual(f.connections, []);
+});
+
+test('standalone Wi-Fi recovery rejects changed routes, grouped lamps and a concurrent saved device', async t => {
+  const locator = { id, name: 'Discovery name', address: '192.168.80.51' };
+  await t.test('wrong identity or group', async () => {
+    const f = fixture();
+    f.lamp.lanId = otherId;
+    await assert.rejects(f.setup.restoreWifi(locator), /Invalid lamp descriptor/);
+    Object.assign(f.lamp, { lanId: id, groupRole: 2 });
+    await assert.rejects(f.setup.restoreWifi(locator), { code: 'lamp-in-group' });
+    assert.deepEqual(f.inventory.items, []);
+  });
+  await t.test('private password', async () => {
+    const f = fixture({ credential: async () => assert.fail('Discovery must not use a saved credential.') });
+    f.lamp.accessPassword = 'fixture-private-password';
+    await assert.rejects(f.setup.restoreWifi(locator), { needsPassword: true });
+    assert.deepEqual(f.inventory.items, []);
+  });
+  await t.test('unexpected response address', async () => {
+    const f = fixture();
+    const request = f.http.request;
+    f.http.request = async options => {
+      assert.equal(options.disableRedirects, true);
+      return { ...await request(options), url: 'http://192.168.80.52/api/descriptor' };
+    };
+    await assert.rejects(f.setup.restoreWifi(locator), /address changed/);
+    assert.deepEqual(f.inventory.items, []);
+  });
+  await t.test('record created during the final read', async () => {
+    const f = fixture();
+    const request = f.http.request;
+    let saved;
+    f.http.request = async options => {
+      const response = await request(options);
+      if (options.url.endsWith('/api/state/current')) {
+        saved = f.inventory.saveVerified({ id, accessoryId, name, room: '', setupComplete: true }, id);
+      }
+      return response;
+    };
+    await assert.rejects(f.setup.restoreWifi(locator), /already saved/);
+    assert.equal(f.inventory.get(id), saved);
+    f.inventory.forget(id);
+    await assert.rejects(f.setup.restoreWifi(locator), /removed from this app/);
+    assert.equal(f.inventory.wasForgotten(id), true);
+  });
+});
+
 test('inventory subscribers see completed saves and forgets without observing scope switches', async () => {
   const { inventory, data, storage } = fixture();
   inventory.subscribe(() => { throw Error('Subscriber error'); });

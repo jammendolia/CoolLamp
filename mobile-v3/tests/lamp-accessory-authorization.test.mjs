@@ -34,3 +34,23 @@ test('phones without AccessorySetupKit keep the existing Bluetooth route', async
   assert.equal(await authorization.reconnect(device), device);
   assert.equal(lampAccessoryAuthorization({ platform: 'android', native, inventory }), null);
 });
+
+test('lists unique authorized accessories and rechecks access without opening Apple setup', async () => {
+  let devices = [device, { ...device, deviceId: device.deviceId.toUpperCase() }, { deviceId: 'not-a-uuid' }, null];
+  let supported = true;
+  const native = {
+    async list() { return { supported, devices }; },
+    async migrate() { assert.fail('Existing authorization must not invoke migration.'); },
+    async select() { assert.fail('Existing authorization must not invoke a picker.'); }
+  };
+  const authorization = lampAccessoryAuthorization({ platform: 'ios', native, inventory: { items: [] } });
+  const expected = { ...device, accessoryManaged: true, newAuthorization: false };
+  assert.deepEqual(await authorization.listAuthorized(), [expected]);
+  assert.deepEqual(await authorization.reconnect({ deviceId: device.deviceId }, undefined, { requireAuthorized: true }), expected);
+  devices = [];
+  await assert.rejects(authorization.reconnect(expected, undefined, { requireAuthorized: true }), /no longer authorized/);
+  supported = false;
+  devices = [device];
+  assert.deepEqual(await authorization.listAuthorized(), []);
+  await assert.rejects(authorization.reconnect(expected, undefined, { requireAuthorized: true }), /no longer authorized/);
+});
